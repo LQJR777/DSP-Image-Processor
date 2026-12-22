@@ -66,6 +66,12 @@ ImageBuffer rotate90(const ImageBuffer &src, int quarterTurns);
 void sampleBilinear(const ImageBuffer &src, double sx, double sy,
                     BorderMode borderMode, std::uint8_t outRgba[4]) noexcept;
 
+// 双线性插值图像缩放（像素中心对齐映射）
+ImageBuffer resizeBilinear(const ImageBuffer &src, int dstWidth, int dstHeight);
+
+// 生成预览分辨率缓冲（保持宽高比，将长边限制在 maxLongEdge 以内）
+ImageBuffer makePreviewBuffer(const ImageBuffer &src, int maxLongEdge);
+
 // 任意角度旋转（反向映射 + 双线性插值，角度以顺时针为正，单位：度）
 ImageBuffer rotateArbitrary(const ImageBuffer &src, double angleDegrees,
                             bool expandCanvas = true,
@@ -75,6 +81,11 @@ ImageBuffer rotateArbitrary(const ImageBuffer &src, double angleDegrees,
 void computePreCropSize(int srcWidth, int srcHeight,
                         const GeometryParams &params,
                         int &outWidth, int &outHeight) noexcept;
+
+// 计算完整几何变换（含可选裁剪）后的最终输出像素尺寸
+void computeOutputSize(int srcWidth, int srcHeight,
+                       const GeometryParams &params,
+                       int &outWidth, int &outHeight) noexcept;
 
 // 按标准构图顺序执行几何变换：
 // 90° 旋转 -> 镜像翻转 -> 任意角度双线性旋转（及可选自动去黑边）-> ROI 裁剪

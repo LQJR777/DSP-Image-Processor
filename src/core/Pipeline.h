@@ -36,6 +36,7 @@ public:
 
     // TODO: 按顺序接入各处理模块（调色、曲线、滤波、去雾、美颜）
     ImageBuffer apply() const;
+    static ImageBuffer applyTo(const ImageBuffer &source, const AdjustParams &params);
 
 private:
     ImageBuffer m_source;

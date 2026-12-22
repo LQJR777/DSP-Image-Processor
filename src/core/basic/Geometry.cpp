@@ -444,10 +444,17 @@ ImageBuffer rotateArbitrary(const ImageBuffer &src, double angleDegrees,
     const double dstCx = 0.5 * (outW - 1);
     const double dstCy = 0.5 * (outH - 1);
 
-    // 逐行反向映射：利用增量形式减少内层循环乘法
+    // 逐行反向映射：利用增量形式消除内层乘法，并对图像内部像素使用 8 位定点双线性插值加速
     // 对固定 dy：
     //   sx(x') = (x' - dstCx) * cosA + dy * sinA + srcCx
     //   sy(x') = -(x' - dstCx) * sinA + dy * cosA + srcCy
+    const std::uint8_t *srcBase = src.data();
+    const std::size_t srcStride = static_cast<std::size_t>(srcW) * 4;
+    const double srcWD = static_cast<double>(srcW);
+    const double srcHD = static_cast<double>(srcH);
+    const int maxInteriorX = srcW - 1;
+    const int maxInteriorY = srcH - 1;
+
     for (int y = 0; y < outH; ++y) {
         const double dy = static_cast<double>(y) - dstCy;
         double sx = (-dstCx) * cosA + dy * sinA + srcCx;
@@ -455,13 +462,140 @@ ImageBuffer rotateArbitrary(const ImageBuffer &src, double angleDegrees,
         std::uint8_t *dstRow = dst.row(y);
 
         for (int x = 0; x < outW; ++x) {
-            sampleBilinear(src, sx, sy, borderMode, dstRow + static_cast<std::size_t>(x) * 4);
+            // 快速跳过完全越界的透明区域（ImageBuffer 分配时已清零）
+            if (borderMode == BorderMode::Zero &&
+                (sx <= -1.0 || sy <= -1.0 || sx >= srcWD || sy >= srcHD)) {
+                sx += cosA;
+                sy -= sinA;
+                continue;
+            }
+
+            std::uint8_t *dp = dstRow + static_cast<std::size_t>(x) * 4;
+            const int x0 = static_cast<int>(std::floor(sx));
+            const int y0 = static_cast<int>(std::floor(sy));
+
+            // 内部热路径：定点数（Q8.8 -> Q16）双线性插值，零分支、无浮点 clamp
+            if (x0 >= 0 && y0 >= 0 && x0 < maxInteriorX && y0 < maxInteriorY) {
+                const std::uint32_t fx = static_cast<std::uint32_t>((sx - static_cast<double>(x0)) * 256.0 + 0.5);
+                const std::uint32_t fy = static_cast<std::uint32_t>((sy - static_cast<double>(y0)) * 256.0 + 0.5);
+                const std::uint32_t invFx = 256u - fx;
+                const std::uint32_t invFy = 256u - fy;
+
+                const std::uint32_t w00 = invFx * invFy;
+                const std::uint32_t w10 = fx * invFy;
+                const std::uint32_t w01 = invFx * fy;
+                const std::uint32_t w11 = fx * fy;
+
+                const std::uint8_t *p00 = srcBase + static_cast<std::size_t>(y0) * srcStride + static_cast<std::size_t>(x0) * 4;
+                const std::uint8_t *p10 = p00 + 4;
+                const std::uint8_t *p01 = p00 + srcStride;
+                const std::uint8_t *p11 = p01 + 4;
+
+                dp[0] = static_cast<std::uint8_t>((w00 * p00[0] + w10 * p10[0] + w01 * p01[0] + w11 * p11[0] + 32768u) >> 16);
+                dp[1] = static_cast<std::uint8_t>((w00 * p00[1] + w10 * p10[1] + w01 * p01[1] + w11 * p11[1] + 32768u) >> 16);
+                dp[2] = static_cast<std::uint8_t>((w00 * p00[2] + w10 * p10[2] + w01 * p01[2] + w11 * p11[2] + 32768u) >> 16);
+                dp[3] = static_cast<std::uint8_t>((w00 * p00[3] + w10 * p10[3] + w01 * p01[3] + w11 * p11[3] + 32768u) >> 16);
+            } else {
+                sampleBilinear(src, sx, sy, borderMode, dp);
+            }
+
             sx += cosA;
             sy -= sinA;
         }
     }
 
     return dst;
+}
+
+// ============================================================================
+// 算法名称：双线性插值图像缩放（Bilinear Resize，像素中心对齐）
+// 数学公式：
+//   目标像素 (x', y') 映射到源图的连续坐标：
+//     sx = (x' + 0.5) * (W_src / W_dst) - 0.5
+//     sy = (y' + 0.5) * (H_src / H_dst) - 0.5
+//   预先计算每列的 x0/x1 与 8 位定点水平权重 fx，避免内层重复计算浮点坐标。
+// 边界处理：边缘采用 BorderMode::Clamp 钳位，保证四角色彩准确。
+// 时间复杂度：O(W_dst * H_dst)，空间复杂度：O(W_dst * H_dst)
+// ============================================================================
+ImageBuffer resizeBilinear(const ImageBuffer &src, int dstWidth, int dstHeight)
+{
+    if (src.empty() || dstWidth <= 0 || dstHeight <= 0) return {};
+    if (dstWidth == src.width() && dstHeight == src.height()) return src.clone();
+
+    const int srcW = src.width();
+    const int srcH = src.height();
+    ImageBuffer dst(dstWidth, dstHeight);
+
+    const double scaleX = static_cast<double>(srcW) / static_cast<double>(dstWidth);
+    const double scaleY = static_cast<double>(srcH) / static_cast<double>(dstHeight);
+
+    // 预计算水平方向采样索引与 Q8 权重
+    std::vector<int> x0Table(static_cast<std::size_t>(dstWidth));
+    std::vector<int> x1Table(static_cast<std::size_t>(dstWidth));
+    std::vector<std::uint32_t> fxTable(static_cast<std::size_t>(dstWidth));
+
+    for (int x = 0; x < dstWidth; ++x) {
+        const double sx = std::clamp((static_cast<double>(x) + 0.5) * scaleX - 0.5,
+                                     0.0, static_cast<double>(srcW - 1));
+        const int x0 = static_cast<int>(std::floor(sx));
+        const int x1 = std::min(x0 + 1, srcW - 1);
+        x0Table[static_cast<std::size_t>(x)] = x0;
+        x1Table[static_cast<std::size_t>(x)] = x1;
+        fxTable[static_cast<std::size_t>(x)] =
+            static_cast<std::uint32_t>((sx - static_cast<double>(x0)) * 256.0 + 0.5);
+    }
+
+    for (int y = 0; y < dstHeight; ++y) {
+        const double sy = std::clamp((static_cast<double>(y) + 0.5) * scaleY - 0.5,
+                                     0.0, static_cast<double>(srcH - 1));
+        const int y0 = static_cast<int>(std::floor(sy));
+        const int y1 = std::min(y0 + 1, srcH - 1);
+        const std::uint32_t fy =
+            static_cast<std::uint32_t>((sy - static_cast<double>(y0)) * 256.0 + 0.5);
+        const std::uint32_t invFy = 256u - fy;
+
+        const std::uint8_t *row0 = src.row(y0);
+        const std::uint8_t *row1 = src.row(y1);
+        std::uint8_t *dstRow = dst.row(y);
+
+        for (int x = 0; x < dstWidth; ++x) {
+            const std::size_t xi = static_cast<std::size_t>(x);
+            const std::size_t off0 = static_cast<std::size_t>(x0Table[xi]) * 4;
+            const std::size_t off1 = static_cast<std::size_t>(x1Table[xi]) * 4;
+            const std::uint32_t fx = fxTable[xi];
+            const std::uint32_t invFx = 256u - fx;
+
+            const std::uint32_t w00 = invFx * invFy;
+            const std::uint32_t w10 = fx * invFy;
+            const std::uint32_t w01 = invFx * fy;
+            const std::uint32_t w11 = fx * fy;
+
+            const std::uint8_t *p00 = row0 + off0;
+            const std::uint8_t *p10 = row0 + off1;
+            const std::uint8_t *p01 = row1 + off0;
+            const std::uint8_t *p11 = row1 + off1;
+            std::uint8_t *dp = dstRow + xi * 4;
+
+            dp[0] = static_cast<std::uint8_t>((w00 * p00[0] + w10 * p10[0] + w01 * p01[0] + w11 * p11[0] + 32768u) >> 16);
+            dp[1] = static_cast<std::uint8_t>((w00 * p00[1] + w10 * p10[1] + w01 * p01[1] + w11 * p11[1] + 32768u) >> 16);
+            dp[2] = static_cast<std::uint8_t>((w00 * p00[2] + w10 * p10[2] + w01 * p01[2] + w11 * p11[2] + 32768u) >> 16);
+            dp[3] = static_cast<std::uint8_t>((w00 * p00[3] + w10 * p10[3] + w01 * p01[3] + w11 * p11[3] + 32768u) >> 16);
+        }
+    }
+
+    return dst;
+}
+
+ImageBuffer makePreviewBuffer(const ImageBuffer &src, int maxLongEdge)
+{
+    if (src.empty() || maxLongEdge <= 0) return {};
+    const int longEdge = std::max(src.width(), src.height());
+    if (longEdge <= maxLongEdge) return src.clone();
+
+    const double ratio = static_cast<double>(maxLongEdge) / static_cast<double>(longEdge);
+    const int dstW = std::max(1, static_cast<int>(std::round(src.width() * ratio)));
+    const int dstH = std::max(1, static_cast<int>(std::round(src.height() * ratio)));
+    return resizeBilinear(src, dstW, dstH);
 }
 
 void computePreCropSize(int srcWidth, int srcHeight,
@@ -502,6 +636,27 @@ void computePreCropSize(int srcWidth, int srcHeight,
 
     outWidth = w;
     outHeight = h;
+}
+
+void computeOutputSize(int srcWidth, int srcHeight,
+                       const GeometryParams &params,
+                       int &outWidth, int &outHeight) noexcept
+{
+    int preW = 0, preH = 0;
+    computePreCropSize(srcWidth, srcHeight, params, preW, preH);
+    if (preW <= 0 || preH <= 0) {
+        outWidth = 0;
+        outHeight = 0;
+        return;
+    }
+    if (params.cropEnabled && !params.crop.isFull()) {
+        const CropRect r = toPixelRect(params.crop, preW, preH);
+        outWidth = r.width;
+        outHeight = r.height;
+    } else {
+        outWidth = preW;
+        outHeight = preH;
+    }
 }
 
 ImageBuffer applyGeometry(const ImageBuffer &src, const GeometryParams &params)

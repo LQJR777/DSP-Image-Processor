@@ -4,10 +4,15 @@ namespace dsp {
 
 ImageBuffer Pipeline::apply() const
 {
-    if (m_source.empty()) return {};
+    return applyTo(m_source, m_params);
+}
+
+ImageBuffer Pipeline::applyTo(const ImageBuffer &source, const AdjustParams &params)
+{
+    if (source.empty()) return {};
 
     // 1. 构图与几何变换（旋转、翻转、裁剪）
-    ImageBuffer result = geometry::applyGeometry(m_source, m_params.geometry);
+    ImageBuffer result = geometry::applyGeometry(source, params.geometry);
 
     // TODO: 按顺序接入后续处理模块（光影调色、曲线、色彩、滤波、去雾、美颜）
     return result;

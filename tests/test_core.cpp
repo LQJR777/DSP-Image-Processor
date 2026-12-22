@@ -205,9 +205,34 @@ static void testGeometry()
             if (rotArb90.data()[i] != rotLossless90.data()[i]) match90 = false;
         }
         CHECK(match90, "rotateArbitrary 90deg lossless fast path");
+
+        // 0.1° 微小角度与 137.3° 钝角旋转测试
+        const dsp::ImageBuffer rotTiny = rotateArbitrary(solid, 0.1, true, dsp::BorderMode::Zero);
+        const std::uint8_t *tinyCenter = rotTiny.pixel(rotTiny.width() / 2, rotTiny.height() / 2);
+        CHECK(tinyCenter[0] == 180 && tinyCenter[1] == 90 && tinyCenter[2] == 45 && tinyCenter[3] == 255,
+              "rotateArbitrary 0.1 deg center");
+
+        const dsp::ImageBuffer rotObtuse = rotateArbitrary(solid, -137.3, true, dsp::BorderMode::Zero);
+        const std::uint8_t *obtuseCenter = rotObtuse.pixel(rotObtuse.width() / 2, rotObtuse.height() / 2);
+        CHECK(obtuseCenter[0] == 180 && obtuseCenter[1] == 90 && obtuseCenter[2] == 45 && obtuseCenter[3] == 255,
+              "rotateArbitrary -137.3 deg center");
     }
 
-    // 6. Pipeline 端到端集成测试（旋转 + 翻转 + 归一化裁剪）
+    // 6. 双线性缩放与预览缓冲生成测试
+    {
+        dsp::ImageBuffer hiRes(200, 100);
+        hiRes.fill(64, 128, 192, 255);
+        const dsp::ImageBuffer preview = makePreviewBuffer(hiRes, 100);
+        CHECK(preview.width() == 100 && preview.height() == 50, "makePreviewBuffer aspect & size");
+        const std::uint8_t *p = preview.pixel(50, 25);
+        CHECK(p[0] == 64 && p[1] == 128 && p[2] == 192 && p[3] == 255, "resizeBilinear uniform color");
+
+        // 小于上限时不缩放
+        const dsp::ImageBuffer unchanged = makePreviewBuffer(hiRes, 500);
+        CHECK(unchanged.width() == 200 && unchanged.height() == 100, "makePreviewBuffer no upscale");
+    }
+
+    // 7. Pipeline 端到端集成测试（旋转 + 翻转 + 归一化裁剪 + computeOutputSize）
     {
         dsp::Pipeline pipe;
         pipe.setSource(src);
@@ -218,7 +243,10 @@ static void testGeometry()
         pipe.setParams(params);
 
         const dsp::ImageBuffer out = pipe.apply();
-        CHECK(out.width() == 3 && out.height() == 2, "Pipeline geometry integration");
+        int calcW = 0, calcH = 0;
+        computeOutputSize(src.width(), src.height(), params.geometry, calcW, calcH);
+        CHECK(out.width() == 3 && out.height() == 2 && calcW == 3 && calcH == 2,
+              "Pipeline geometry integration & computeOutputSize");
     }
 }
 
