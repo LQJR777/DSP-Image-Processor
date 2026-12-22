@@ -1,6 +1,3 @@
-// ============================================================================
-//  Main.qml —— 主窗口布局：顶栏、左侧工具栏、中间画布、右侧参数面板
-// ============================================================================
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -11,16 +8,16 @@ ApplicationWindow {
     width: 1440
     height: 900
     visible: true
-    title: qsTr("数字信号与图像处理 · 图像处理工具")
+    title: qsTr("DSP Image Processor")
     color: "#121212"
 
-    // 打开 / 导出文件对话框
     FileDialog {
         id: openDialog
         title: qsTr("打开图像")
         nameFilters: ["图像 (*.png *.jpg *.jpeg *.bmp)"]
         onAccepted: appController.loadImage(selectedFile)
     }
+
     FileDialog {
         id: saveDialog
         title: qsTr("导出图像")
@@ -29,7 +26,6 @@ ApplicationWindow {
         onAccepted: appController.saveImage(selectedFile)
     }
 
-    // 顶栏
     header: ToolBar {
         height: 48
         background: Rectangle { color: "#1e1e1e" }
@@ -51,7 +47,6 @@ ApplicationWindow {
         }
     }
 
-    // 主内容：左工具栏 + 中间画布 + 右侧面板
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -78,7 +73,7 @@ ApplicationWindow {
             }
         }
 
-        // 中间画布
+        // 画布区域
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true

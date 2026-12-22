@@ -1,6 +1,3 @@
-// ============================================================================
-//  ColorSpace.cpp —— 自研色彩空间转换实现
-// ============================================================================
 #include "core/ColorSpace.h"
 
 #include <algorithm>
@@ -12,7 +9,6 @@ namespace color {
 namespace {
 double clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
 
-/// 色相辅助函数：h ∈ [0,360)
 double hueFromRgb(double r, double g, double b, double max, double delta)
 {
     if (delta <= 1e-12) return 0.0;
@@ -28,7 +24,6 @@ double hueFromRgb(double r, double g, double b, double max, double delta)
     return h;
 }
 
-/// HSL/HSV -> RGB 的公共辅助函数
 double hueToChannel(double p, double q, double t)
 {
     if (t < 0.0) t += 1.0;

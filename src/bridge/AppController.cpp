@@ -1,6 +1,3 @@
-// ============================================================================
-//  AppController.cpp
-// ============================================================================
 #include "bridge/AppController.h"
 
 #include <QCoreApplication>
@@ -17,7 +14,6 @@
 namespace dsp {
 
 namespace {
-/// 将 QImage 转为 ImageBuffer（RGBA8888）
 ImageBuffer toBuffer(const QImage &image)
 {
     if (image.isNull()) return {};
@@ -83,7 +79,6 @@ bool AppController::saveImage(const QString &fileUrl)
 void AppController::requestPreview()
 {
     if (m_pipeline.source().empty()) return;
-    // 标记旧的异步任务过期
     m_stale->store(true);
     m_stale = std::make_shared<std::atomic_bool>(false);
 
@@ -97,7 +92,7 @@ void AppController::requestPreview()
     connect(watcher, &QFutureWatcher<ImageBuffer>::finished, this, [this, watcher, stale]() {
         const ImageBuffer result = watcher->result();
         watcher->deleteLater();
-        if (stale->load()) return; // 已有更新的请求，丢弃本次结果
+        if (stale->load()) return;
         if (m_provider) m_provider->setImage(result);
         m_busy = false;
         emit busyChanged();
@@ -105,7 +100,6 @@ void AppController::requestPreview()
     });
 
     m_pipeline.setParams(m_params);
-    // 复制一份管线到后台线程执行，避免与主线程的参数写入竞争
     const Pipeline pipelineCopy = m_pipeline;
     watcher->setFuture(QtConcurrent::run([pipelineCopy]() { return pipelineCopy.apply(); }));
 }

@@ -1,4 +1,3 @@
-// 自研通用控件：带数值标签的滑块（占位实现，成员可替换为完全自绘版本）
 import QtQuick
 import QtQuick.Controls
 

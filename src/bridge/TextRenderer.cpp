@@ -1,6 +1,3 @@
-// ============================================================================
-//  TextRenderer.cpp
-// ============================================================================
 #include "bridge/TextRenderer.h"
 
 #include <QFontMetrics>
@@ -14,7 +11,7 @@ QImage TextRenderer::rasterize(const QString &text, const QFont &font, const QCo
 {
     QFontMetrics fm(font);
     const QRect br = fm.boundingRect(text);
-    // 给文字留出 4px 边距，避免右/下边缘被裁切
+    // 预留 4px 边距避免边缘裁切
     QImage img(br.width() + 8, br.height() + 8, QImage::Format_RGBA8888);
     img.fill(Qt::transparent);
     QPainter painter(&img);

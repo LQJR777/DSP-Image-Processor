@@ -1,4 +1,3 @@
-// 自研通用控件：可折叠面板
 import QtQuick
 import QtQuick.Controls
 

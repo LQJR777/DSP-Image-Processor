@@ -1,6 +1,3 @@
-// ============================================================================
-//  main.cpp —— 程序入口：注册 QML 类型与 ImageProvider
-// ============================================================================
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -13,11 +10,9 @@
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
-    QQuickStyle::setStyle(QStringLiteral("Material")); // Material Dark 主题在 QML 中设定
+    QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QQmlApplicationEngine engine;
-
-    // ImageProvider 由引擎接管所有权，QML 端通过 image://processor/... 访问
     engine.addImageProvider(QStringLiteral("processor"), new dsp::ImageProvider());
 
     dsp::AppController controller;

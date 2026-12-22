@@ -1,6 +1,3 @@
-// ============================================================================
-//  ImageProvider.cpp
-// ============================================================================
 #include "bridge/ImageProvider.h"
 
 #include <cstring>
@@ -15,7 +12,6 @@ ImageProvider::ImageProvider()
 QImage ImageProvider::toQImage(const ImageBuffer &buffer)
 {
     if (buffer.empty()) return {};
-    // 复制一份数据，保证 QImage 生命周期独立于 ImageBuffer
     QImage img(buffer.width(), buffer.height(), QImage::Format_RGBA8888);
     for (int y = 0; y < buffer.height(); ++y) {
         std::memcpy(img.scanLine(y), buffer.row(y),

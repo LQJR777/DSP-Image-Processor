@@ -1,6 +1,3 @@
-// ============================================================================
-//  ImageBuffer.cpp —— ImageBuffer 实现
-// ============================================================================
 #include "ImageBuffer.h"
 
 namespace dsp {
@@ -32,10 +29,9 @@ int sampleIndex(int i, int size, BorderMode mode) noexcept
     case BorderMode::Clamp:
         return i < 0 ? 0 : size - 1;
     case BorderMode::Mirror: {
-        // 关于边缘镜像：-1 -> 1, -2 -> 2, size -> size-2 ...
         while (i < 0 || i >= size) {
-            if (i < 0) i = -i;                    // -1 -> 1
-            if (i >= size) i = 2 * (size - 1) - i; // size -> size-2
+            if (i < 0) i = -i;
+            if (i >= size) i = 2 * (size - 1) - i;
         }
         return i;
     }
