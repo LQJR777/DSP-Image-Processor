@@ -272,9 +272,30 @@ ApplicationWindow {
                 }
             }
 
+            // 延迟显示加载指示器（> 180ms 才出现），避免高频拖动滑块旋转时界面闪烁
+            Timer {
+                id: busyDelayTimer
+                interval: 180
+                onTriggered: busySpinner.visible = appController.busy
+            }
+
+            Connections {
+                target: appController
+                function onBusyChanged() {
+                    if (appController.busy) {
+                        busyDelayTimer.restart()
+                    } else {
+                        busyDelayTimer.stop()
+                        busySpinner.visible = false
+                    }
+                }
+            }
+
             BusyIndicator {
+                id: busySpinner
                 anchors.centerIn: parent
-                running: appController.busy
+                visible: false
+                running: visible
             }
         }
 

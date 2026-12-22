@@ -109,8 +109,11 @@ signals:
 
 private:
     void bumpPreviewUrl();
+    void dispatchPreviewRender();
+    void updateReportedImageSize();
 
-    dsp::Pipeline m_pipeline;
+    dsp::Pipeline m_pipeline;                           // 全分辨率管线（用于无损导出）
+    std::shared_ptr<const ImageBuffer> m_previewSource; // 降采样预览缓冲（用于 60fps 实时交互）
     dsp::AdjustParams m_params;
     ImageProvider *m_provider = nullptr; // 由 QQmlApplicationEngine 管理生命周期
     QUrl m_previewUrl;
@@ -119,7 +122,9 @@ private:
     int m_imageHeight = 0;
     bool m_busy = false;
     bool m_cropEditMode = false;
-    std::shared_ptr<std::atomic_bool> m_stale; // 标记旧任务失效，防止异步回调乱序覆盖
+    bool m_renderInFlight = false; // 单飞调度：防止高频拖动挤爆线程池
+    bool m_renderPending = false;  // 合并期间到达的新参数，当前帧结束后立即渲染最新帧
+    std::uint64_t m_sourceGeneration = 0; // 切换新图像时递增，丢弃旧图异步回调
 };
 
 } // namespace dsp

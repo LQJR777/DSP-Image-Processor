@@ -9,6 +9,23 @@ ColumnLayout {
     // 与 Main.qml / CropOverlay.qml 共享当前锁定的宽高比（0 表示自由比例）
     property real lockedAspect: 0.0
     property int selectedRatioIndex: 0
+    // 任意角滑块范围模式：false=全周 [-180°, +180°]，true=精调 [fineCenter-15°, fineCenter+15°]
+    property bool fineAngleMode: false
+    property real fineCenter: 0.0
+
+    function setAngleRounded(deg) {
+        var clamped = Math.max(-180.0, Math.min(180.0, deg))
+        var rounded = Math.round(clamped * 10.0) / 10.0
+        if (Math.abs(rounded) < 1e-6) rounded = 0.0
+        appController.freeAngle = rounded
+        if (fineAngleMode && (rounded < fineCenter - 15.0 || rounded > fineCenter + 15.0)) {
+            fineCenter = Math.max(-165.0, Math.min(165.0, rounded))
+        }
+    }
+
+    function nudgeAngle(delta) {
+        setAngleRounded(appController.freeAngle + delta)
+    }
 
     readonly property var ratioPresets: [
         { name: qsTr("自由"), ratio: 0.0 },
@@ -63,6 +80,8 @@ ColumnLayout {
             onClicked: {
                 selectedRatioIndex = 0
                 lockedAspect = 0.0
+                fineAngleMode = false
+                fineCenter = 0.0
                 appController.resetGeometry()
             }
         }
@@ -124,9 +143,10 @@ ColumnLayout {
 
     Rectangle { Layout.fillWidth: true; height: 1; color: "#2b2b2b" }
 
-    // 二、任意角度旋转（反向映射 + 双线性插值）
+    // 二、任意角度旋转（反向映射 + 双线性插值，全周 -180°~+180°，最小步进 0.1°）
     RowLayout {
         Layout.fillWidth: true
+        spacing: 4
         Label {
             text: qsTr("任意角度旋转")
             color: "#b8b8b8"
@@ -134,39 +154,145 @@ ColumnLayout {
             font.bold: true
             Layout.fillWidth: true
         }
-        Label {
-            text: appController.freeAngle.toFixed(1) + "°"
-            color: "#4da6ff"
-            font.pixelSize: 12
-            font.bold: true
+        Button {
+            text: root.fineAngleMode ? qsTr("精调 ±15°") : qsTr("全周 ±180°")
+            flat: true
+            implicitHeight: 26
+            padding: 4
+            enabled: appController.hasImage
+            onClicked: {
+                root.fineAngleMode = !root.fineAngleMode
+                if (root.fineAngleMode) {
+                    root.fineCenter = Math.max(-165.0, Math.min(165.0, appController.freeAngle))
+                }
+            }
         }
         Button {
             text: qsTr("归零")
             flat: true
             implicitHeight: 26
+            padding: 4
             enabled: appController.hasImage && Math.abs(appController.freeAngle) > 1e-4
-            onClicked: appController.freeAngle = 0.0
+            onClicked: {
+                root.fineCenter = 0.0
+                appController.freeAngle = 0.0
+            }
         }
     }
 
     Slider {
         id: angleSlider
         Layout.fillWidth: true
-        from: -45.0
-        to: 45.0
-        stepSize: 0.5
+        from: root.fineAngleMode ? (root.fineCenter - 15.0) : -180.0
+        to: root.fineAngleMode ? (root.fineCenter + 15.0) : 180.0
+        stepSize: 0.1
+        live: true
         enabled: appController.hasImage
         value: Math.max(from, Math.min(to, appController.freeAngle))
-        onMoved: appController.freeAngle = value
+        onMoved: root.setAngleRounded(value)
     }
 
     RowLayout {
         Layout.fillWidth: true
-        Label { text: "-45°"; color: "#777777"; font.pixelSize: 11 }
+        Label { text: angleSlider.from.toFixed(0) + "°"; color: "#777777"; font.pixelSize: 11 }
         Item { Layout.fillWidth: true }
-        Label { text: "0°"; color: "#777777"; font.pixelSize: 11 }
+        Label {
+            text: ((angleSlider.from + angleSlider.to) * 0.5).toFixed(0) + "°"
+            color: "#777777"
+            font.pixelSize: 11
+        }
         Item { Layout.fillWidth: true }
-        Label { text: "+45°"; color: "#777777"; font.pixelSize: 11 }
+        Label { text: (angleSlider.to > 0 ? "+" : "") + angleSlider.to.toFixed(0) + "°"; color: "#777777"; font.pixelSize: 11 }
+    }
+
+    // 0.1° / 1° 精调步进与精确角度输入框
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 4
+
+        Button {
+            text: "-1°"
+            implicitWidth: 40
+            implicitHeight: 30
+            padding: 2
+            autoRepeat: true
+            autoRepeatDelay: 260
+            autoRepeatInterval: 45
+            enabled: appController.hasImage
+            onClicked: root.nudgeAngle(-1.0)
+        }
+        Button {
+            text: "-0.1°"
+            implicitWidth: 46
+            implicitHeight: 30
+            padding: 2
+            autoRepeat: true
+            autoRepeatDelay: 260
+            autoRepeatInterval: 45
+            enabled: appController.hasImage
+            onClicked: root.nudgeAngle(-0.1)
+        }
+        TextField {
+            id: angleInput
+            Layout.fillWidth: true
+            implicitHeight: 30
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.pixelSize: 12
+            color: "#4da6ff"
+            enabled: appController.hasImage
+            selectByMouse: true
+            text: appController.freeAngle.toFixed(1)
+            validator: DoubleValidator {
+                bottom: -180.0
+                top: 180.0
+                decimals: 1
+                notation: DoubleValidator.StandardNotation
+            }
+            Connections {
+                target: appController
+                function onGeometryChanged() {
+                    if (!angleInput.activeFocus) {
+                        angleInput.text = appController.freeAngle.toFixed(1)
+                    }
+                }
+            }
+            onEditingFinished: {
+                var parsed = parseFloat(text)
+                if (!isNaN(parsed)) {
+                    root.setAngleRounded(parsed)
+                }
+                text = appController.freeAngle.toFixed(1)
+                focus = false
+            }
+        }
+        Label {
+            text: "°"
+            color: "#9e9e9e"
+            font.pixelSize: 12
+        }
+        Button {
+            text: "+0.1°"
+            implicitWidth: 46
+            implicitHeight: 30
+            padding: 2
+            autoRepeat: true
+            autoRepeatDelay: 260
+            autoRepeatInterval: 45
+            enabled: appController.hasImage
+            onClicked: root.nudgeAngle(0.1)
+        }
+        Button {
+            text: "+1°"
+            implicitWidth: 40
+            implicitHeight: 30
+            padding: 2
+            autoRepeat: true
+            autoRepeatDelay: 260
+            autoRepeatInterval: 45
+            enabled: appController.hasImage
+            onClicked: root.nudgeAngle(1.0)
+        }
     }
 
     CheckBox {

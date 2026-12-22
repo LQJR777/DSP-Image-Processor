@@ -7,7 +7,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
-#include <atomic>
+#include <cmath>
 #include <cstring>
 
 #include "bridge/ImageProvider.h"
@@ -15,6 +15,8 @@
 namespace dsp {
 
 namespace {
+constexpr int kPreviewMaxLongEdge = 1280;
+
 ImageBuffer toBuffer(const QImage &image)
 {
     if (image.isNull()) return {};
@@ -35,7 +37,6 @@ double clamp01(double v) noexcept
 
 AppController::AppController(QObject *parent)
     : QObject(parent)
-    , m_stale(std::make_shared<std::atomic_bool>(false))
 {
 }
 
@@ -53,6 +54,24 @@ int AppController::preCropHeight() const noexcept
     geometry::computePreCropSize(m_pipeline.source().width(), m_pipeline.source().height(),
                                  m_params.geometry, w, h);
     return h;
+}
+
+void AppController::updateReportedImageSize()
+{
+    int outW = 0, outH = 0;
+    if (hasImage()) {
+        geometry::GeometryParams effective = m_params.geometry;
+        if (m_cropEditMode) {
+            effective.cropEnabled = false;
+        }
+        geometry::computeOutputSize(m_pipeline.source().width(), m_pipeline.source().height(),
+                                    effective, outW, outH);
+    }
+    if (m_imageWidth != outW || m_imageHeight != outH) {
+        m_imageWidth = outW;
+        m_imageHeight = outH;
+        emit imageSizeChanged();
+    }
 }
 
 void AppController::setBrightness(double v)
@@ -74,9 +93,12 @@ void AppController::setContrast(double v)
 void AppController::setFreeAngle(double angleDegrees)
 {
     const double clamped = std::clamp(angleDegrees, -180.0, 180.0);
-    if (qFuzzyCompare(m_params.geometry.freeAngle + 360.0, clamped + 360.0)) return;
-    m_params.geometry.freeAngle = clamped;
+    // 消除 -0.0 显示与微小浮点噪声，同时保留 0.1° 及更高精度
+    const double normalized = (std::fabs(clamped) < 1e-6) ? 0.0 : clamped;
+    if (std::fabs(m_params.geometry.freeAngle - normalized) < 1e-6) return;
+    m_params.geometry.freeAngle = normalized;
     emit geometryChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -85,6 +107,7 @@ void AppController::setExpandCanvas(bool expand)
     if (m_params.geometry.expandCanvas == expand) return;
     m_params.geometry.expandCanvas = expand;
     emit geometryChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -93,6 +116,7 @@ void AppController::setAutoCropAfterRotate(bool autoCrop)
     if (m_params.geometry.autoCropAfterRotate == autoCrop) return;
     m_params.geometry.autoCropAfterRotate = autoCrop;
     emit geometryChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -101,6 +125,7 @@ void AppController::setCropEditMode(bool enabled)
     if (m_cropEditMode == enabled) return;
     m_cropEditMode = enabled;
     emit cropEditModeChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -120,6 +145,7 @@ void AppController::rotateLeft90()
 
     emit geometryChanged();
     emit cropChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -139,6 +165,7 @@ void AppController::rotateRight90()
 
     emit geometryChanged();
     emit cropChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -171,16 +198,17 @@ void AppController::setCropRect(double x, double y, double w, double h)
     const double ny = std::clamp(y, 0.0, 1.0 - nh);
 
     const auto &cur = m_params.geometry.crop;
-    if (qFuzzyCompare(cur.x + 1.0, nx + 1.0) &&
-        qFuzzyCompare(cur.y + 1.0, ny + 1.0) &&
-        qFuzzyCompare(cur.width + 1.0, nw + 1.0) &&
-        qFuzzyCompare(cur.height + 1.0, nh + 1.0)) {
+    if (std::fabs(cur.x - nx) < 1e-6 &&
+        std::fabs(cur.y - ny) < 1e-6 &&
+        std::fabs(cur.width - nw) < 1e-6 &&
+        std::fabs(cur.height - nh) < 1e-6) {
         return;
     }
 
     m_params.geometry.crop = geometry::NormalizedRect{nx, ny, nw, nh};
     emit cropChanged();
     if (!m_cropEditMode && m_params.geometry.cropEnabled) {
+        updateReportedImageSize();
         requestPreview();
     }
 }
@@ -204,6 +232,7 @@ void AppController::setCropAspectRatio(double aspectRatio)
     if (!m_cropEditMode) {
         m_cropEditMode = true;
         emit cropEditModeChanged();
+        updateReportedImageSize();
         requestPreview();
     }
 }
@@ -215,6 +244,7 @@ void AppController::applyCrop()
     m_cropEditMode = false;
     emit cropChanged();
     emit cropEditModeChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -223,6 +253,7 @@ void AppController::clearCrop()
     m_params.geometry.crop = geometry::NormalizedRect{0.0, 0.0, 1.0, 1.0};
     m_params.geometry.cropEnabled = false;
     emit cropChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -233,6 +264,7 @@ void AppController::resetGeometry()
     emit geometryChanged();
     emit cropChanged();
     emit cropEditModeChanged();
+    updateReportedImageSize();
     requestPreview();
 }
 
@@ -245,12 +277,22 @@ bool AppController::loadImage(const QString &fileUrl)
         emit errorOccurred(QStringLiteral("无法打开图像：") + path);
         return false;
     }
-    m_pipeline.setSource(toBuffer(img));
+
+    const ImageBuffer fullBuf = toBuffer(img);
+    m_pipeline.setSource(fullBuf);
+    // 生成预览分辨率缓冲，确保大图拖动滑块也能实时 60fps 响应；导出时仍使用 fullBuf
+    m_previewSource = std::make_shared<ImageBuffer>(
+        geometry::makePreviewBuffer(fullBuf, kPreviewMaxLongEdge));
+    ++m_sourceGeneration;
+    m_renderPending = false;
+
     m_params.geometry = geometry::GeometryParams{};
     m_cropEditMode = false;
     emit geometryChanged();
     emit cropChanged();
     emit cropEditModeChanged();
+    m_imageWidth = fullBuf.width();
+    m_imageHeight = fullBuf.height();
     emit imageSizeChanged();
     requestPreview();
     return true;
@@ -276,39 +318,67 @@ bool AppController::saveImage(const QString &fileUrl)
 
 void AppController::requestPreview()
 {
-    if (m_pipeline.source().empty()) return;
-    m_stale->store(true);
-    m_stale = std::make_shared<std::atomic_bool>(false);
+    if (!m_previewSource || m_previewSource->empty()) return;
+
+    // 单飞合并策略：若后台正在渲染一帧，仅标记有待更新帧，不重复拷贝缓冲或堆积线程任务
+    if (m_renderInFlight) {
+        m_renderPending = true;
+        return;
+    }
+
+    dispatchPreviewRender();
+}
+
+void AppController::dispatchPreviewRender()
+{
+    if (!m_previewSource || m_previewSource->empty()) return;
+
+    m_renderInFlight = true;
+    m_renderPending = false;
 
     if (!m_busy) {
         m_busy = true;
         emit busyChanged();
     }
 
-    auto stale = m_stale;
-    auto *watcher = new QFutureWatcher<ImageBuffer>(this);
-    connect(watcher, &QFutureWatcher<ImageBuffer>::finished, this, [this, watcher, stale]() {
-        const ImageBuffer result = watcher->result();
-        watcher->deleteLater();
-        if (stale->load()) return;
-        if (m_provider) m_provider->setImage(result);
-        const bool sizeChanged = (m_imageWidth != result.width() || m_imageHeight != result.height());
-        m_imageWidth = result.width();
-        m_imageHeight = result.height();
-        if (sizeChanged) emit imageSizeChanged();
-        m_busy = false;
-        emit busyChanged();
-        bumpPreviewUrl();
-    });
-
     // 处于裁剪框编辑模式时，预览保留完整旋转后画布以便交互式拖动裁剪框
     AdjustParams previewParams = m_params;
     if (m_cropEditMode) {
         previewParams.geometry.cropEnabled = false;
     }
-    m_pipeline.setParams(previewParams);
-    const Pipeline pipelineCopy = m_pipeline;
-    watcher->setFuture(QtConcurrent::run([pipelineCopy]() { return pipelineCopy.apply(); }));
+
+    // 零拷贝共享预览源图，仅在工作线程内执行管线计算与 QImage 转换
+    const auto previewSrc = m_previewSource;
+    const std::uint64_t generation = m_sourceGeneration;
+
+    auto *watcher = new QFutureWatcher<QImage>(this);
+    connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, generation]() {
+        const QImage resultImg = watcher->result();
+        watcher->deleteLater();
+
+        m_renderInFlight = false;
+
+        if (generation == m_sourceGeneration && m_provider && !resultImg.isNull()) {
+            m_provider->setQImage(resultImg);
+            bumpPreviewUrl();
+        }
+
+        // 若渲染期间又有新的滑块参数到达，立刻渲染最新一帧，实现丝滑跟手
+        if (m_renderPending && generation == m_sourceGeneration) {
+            dispatchPreviewRender();
+            return;
+        }
+
+        if (m_busy) {
+            m_busy = false;
+            emit busyChanged();
+        }
+    });
+
+    watcher->setFuture(QtConcurrent::run([previewSrc, previewParams]() {
+        const ImageBuffer out = Pipeline::applyTo(*previewSrc, previewParams);
+        return ImageProvider::toQImage(out);
+    }));
 }
 
 void AppController::bumpPreviewUrl()
