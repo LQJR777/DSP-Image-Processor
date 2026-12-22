@@ -32,6 +32,8 @@ add_library(dsp_core STATIC
     src/core/ImageBuffer.cpp
     src/core/ColorSpace.h
     src/core/ColorSpace.cpp
+    src/core/basic/Geometry.h
+    src/core/basic/Geometry.cpp
     src/core/Pipeline.h
     src/core/Pipeline.cpp
 )
@@ -72,6 +74,7 @@ qt_add_qml_module(DSImageProcessor
         qml/components/CollapsiblePanel.qml
         qml/components/CompareView.qml
         qml/panels/CropPanel.qml
+        qml/panels/CropOverlay.qml
         qml/panels/HistogramPanel.qml
         qml/panels/CurvesPanel.qml
         qml/panels/BeautyPanel.qml

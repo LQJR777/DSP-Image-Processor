@@ -13,9 +13,11 @@ int main(int argc, char *argv[])
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("processor"), new dsp::ImageProvider());
+    auto *provider = new dsp::ImageProvider();
+    engine.addImageProvider(QStringLiteral("processor"), provider);
 
     dsp::AppController controller;
+    controller.setImageProvider(provider);
     engine.rootContext()->setContextProperty(QStringLiteral("appController"), &controller);
 
     const QUrl url(QStringLiteral("qrc:/DSImageProcessor/qml/Main.qml"));
