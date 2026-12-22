@@ -4,8 +4,13 @@ namespace dsp {
 
 ImageBuffer Pipeline::apply() const
 {
-    // TODO: 接入实际处理算法
-    return m_source;
+    if (m_source.empty()) return {};
+
+    // 1. 构图与几何变换（旋转、翻转、裁剪）
+    ImageBuffer result = geometry::applyGeometry(m_source, m_params.geometry);
+
+    // TODO: 按顺序接入后续处理模块（光影调色、曲线、色彩、滤波、去雾、美颜）
+    return result;
 }
 
 void HistoryStack::push(const AdjustParams &p)

@@ -1,12 +1,16 @@
 #pragma once
 
 #include "core/ImageBuffer.h"
+#include "core/basic/Geometry.h"
 
 #include <vector>
 
 namespace dsp {
 
 struct AdjustParams {
+    // 构图与几何变换
+    geometry::GeometryParams geometry;
+
     // 光影 [-100, 100]
     double brightness = 0.0;
     double exposure = 0.0;
