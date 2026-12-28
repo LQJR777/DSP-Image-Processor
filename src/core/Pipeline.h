@@ -2,6 +2,7 @@
 
 #include "core/ImageBuffer.h"
 #include "core/basic/Geometry.h"
+#include "core/basic/SpatialFilter.h"
 
 #include <vector>
 
@@ -16,9 +17,8 @@ struct AdjustParams {
     double exposure = 0.0;
     double contrast = 0.0;
 
-    // 细节 [0, 100]
-    double sharpen = 0.0;
-    double smooth = 0.0;
+    // 细节（空间域平滑与锐化）
+    filter::DetailParams detail;
 
     // 去雾与美颜 [0, 100]
     double dehaze = 0.0;

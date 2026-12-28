@@ -2,6 +2,7 @@
 #include "core/ImageBuffer.h"
 #include "core/Pipeline.h"
 #include "core/basic/Geometry.h"
+#include "core/basic/SpatialFilter.h"
 
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,8 @@ static void testImageBuffer()
     CHECK(dsp::sampleIndex(5, 5, dsp::BorderMode::Clamp) == 4, "Clamp right");
     CHECK(dsp::sampleIndex(-1, 5, dsp::BorderMode::Mirror) == 1, "Mirror left");
     CHECK(dsp::sampleIndex(5, 5, dsp::BorderMode::Mirror) == 3, "Mirror right");
+    CHECK(dsp::sampleIndex(-1, 1, dsp::BorderMode::Mirror) == 0, "Mirror size=1");
+    CHECK(dsp::sampleIndex(1, 1, dsp::BorderMode::Mirror) == 0, "Mirror size=1 right");
     CHECK(dsp::sampleIndex(-1, 5, dsp::BorderMode::Zero) == -1, "Zero");
 }
 
@@ -250,11 +253,310 @@ static void testGeometry()
     }
 }
 
+static void testSpatialFilter()
+{
+    using namespace dsp::filter;
+
+    auto makeTextured = [](int w, int h) {
+        dsp::ImageBuffer img(w, h);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                std::uint8_t *p = img.pixel(x, y);
+                p[0] = static_cast<std::uint8_t>((x * 37 + y * 53 + x * y * 7) % 256);
+                p[1] = static_cast<std::uint8_t>((x * 71 + y * 19 + 40) % 256);
+                p[2] = static_cast<std::uint8_t>((x * 13 + y * 89 + (x ^ y) * 11) % 256);
+                p[3] = static_cast<std::uint8_t>(100 + ((x + y) * 17) % 156);
+            }
+        }
+        return img;
+    };
+
+    auto checkAllEqualAlpha = [](const dsp::ImageBuffer &a, const dsp::ImageBuffer &b) {
+        if (a.width() != b.width() || a.height() != b.height()) return false;
+        for (int y = 0; y < a.height(); ++y) {
+            for (int x = 0; x < a.width(); ++x) {
+                if (a.pixel(x, y)[3] != b.pixel(x, y)[3]) return false;
+            }
+        }
+        return true;
+    };
+
+    // 1. 一维高斯核：奇数长度、对称性、中心最大、归一化总和为 1
+    {
+        const auto k = buildGaussianKernel1D(1.5);
+        const int expectedLen = 2 * static_cast<int>(std::ceil(3.0 * 1.5)) + 1;
+        CHECK(static_cast<int>(k.size()) == expectedLen && (k.size() % 2 == 1),
+              "gaussian kernel odd 3-sigma length");
+        double sum = 0.0;
+        bool sym = true;
+        const int mid = static_cast<int>(k.size()) / 2;
+        bool peakCenter = true;
+        for (std::size_t i = 0; i < k.size(); ++i) {
+            sum += k[i];
+            if (std::fabs(k[i] - k[k.size() - 1 - i]) > 1e-12) sym = false;
+            if (static_cast<int>(i) != mid && k[i] >= k[static_cast<std::size_t>(mid)]) {
+                peakCenter = false;
+            }
+        }
+        CHECK(sym, "gaussian kernel symmetric");
+        CHECK(peakCenter, "gaussian kernel center peak");
+        CHECK(std::fabs(sum - 1.0) < 1e-9, "gaussian kernel normalized sum == 1");
+    }
+
+    // 2. 可分离高斯滤波：常量不变性、脉冲对称与能量守恒、与暴力 2D 卷积等价、极小尺寸
+    {
+        dsp::ImageBuffer solid(12, 10);
+        solid.fill(77, 134, 210, 123);
+        const dsp::ImageBuffer solidOut = gaussianBlur(solid, 1.8, dsp::BorderMode::Mirror);
+        bool solidExact = checkAllEqualAlpha(solid, solidOut);
+        for (std::size_t i = 0; solidExact && i < solid.byteCount(); i += 4) {
+            if (solidOut.data()[i + 0] != 77 || solidOut.data()[i + 1] != 134 ||
+                solidOut.data()[i + 2] != 210) {
+                solidExact = false;
+            }
+        }
+        CHECK(solidExact, "gaussianBlur constant invariance & alpha");
+
+        // 中心脉冲响应：对称性验证
+        dsp::ImageBuffer impulse(15, 15);
+        impulse.fill(0, 0, 0, 255);
+        impulse.pixel(7, 7)[0] = 255;
+        impulse.pixel(7, 7)[1] = 255;
+        impulse.pixel(7, 7)[2] = 255;
+        const dsp::ImageBuffer impOut = gaussianBlur(impulse, 1.2, dsp::BorderMode::Zero);
+        CHECK(impOut.pixel(7 - 2, 7)[0] == impOut.pixel(7 + 2, 7)[0] &&
+                  impOut.pixel(7, 7 - 2)[0] == impOut.pixel(7, 7 + 2)[0] &&
+                  impOut.pixel(7 - 1, 7 - 1)[0] == impOut.pixel(7 + 1, 7 + 1)[0],
+              "gaussianBlur impulse symmetry");
+        CHECK(impOut.pixel(7, 7)[0] > impOut.pixel(8, 7)[0] &&
+                  impOut.pixel(8, 7)[0] >= impOut.pixel(9, 7)[0],
+              "gaussianBlur impulse radial decay");
+
+        // 与直接 2D 高斯卷积数值比对（容差 <= 1）
+        const dsp::ImageBuffer tex = makeTextured(9, 7);
+        const double sigma = 1.1;
+        const auto k = buildGaussianKernel1D(sigma);
+        const int r = static_cast<int>(k.size()) / 2;
+        for (dsp::BorderMode mode : {dsp::BorderMode::Mirror, dsp::BorderMode::Clamp}) {
+            const dsp::ImageBuffer sep = gaussianBlur(tex, sigma, mode);
+            int maxDiff = 0;
+            for (int y = 0; y < tex.height(); ++y) {
+                for (int x = 0; x < tex.width(); ++x) {
+                    for (int c = 0; c < 3; ++c) {
+                        double acc = 0.0;
+                        for (int dy = -r; dy <= r; ++dy) {
+                            const double wy = k[static_cast<std::size_t>(dy + r)];
+                            for (int dx = -r; dx <= r; ++dx) {
+                                const double wx = k[static_cast<std::size_t>(dx + r)];
+                                acc += wx * wy * static_cast<double>(tex.at(x + dx, y + dy, c, mode));
+                            }
+                        }
+                        const int ref = static_cast<int>(dsp::clamp8(acc));
+                        const int got = static_cast<int>(sep.pixel(x, y)[c]);
+                        maxDiff = std::max(maxDiff, std::abs(ref - got));
+                    }
+                }
+            }
+            CHECK(maxDiff <= 1 && checkAllEqualAlpha(tex, sep),
+                  "gaussianBlur matches 2D reference within 1");
+        }
+
+        // 极小图像边界测试（radius > width）
+        dsp::ImageBuffer tiny1(1, 1);
+        tiny1.fill(42, 84, 126, 200);
+        const dsp::ImageBuffer tiny1Out = gaussianBlur(tiny1, 3.0, dsp::BorderMode::Mirror);
+        CHECK(tiny1Out.pixel(0, 0)[0] == 42 && tiny1Out.pixel(0, 0)[1] == 84 &&
+                  tiny1Out.pixel(0, 0)[2] == 126 && tiny1Out.pixel(0, 0)[3] == 200,
+              "gaussianBlur 1x1 sigma=3.0");
+
+        const dsp::ImageBuffer tiny2 = makeTextured(2, 2);
+        const dsp::ImageBuffer tiny2Out = gaussianBlur(tiny2, 3.0, dsp::BorderMode::Mirror);
+        CHECK(checkAllEqualAlpha(tiny2, tiny2Out), "gaussianBlur 2x2 sigma=3.0 alpha");
+    }
+
+    // 3. 可分离滑窗均值滤波：常量不变性、与暴力 2D 均值卷积逐比特精确一致、窄图边界
+    {
+        dsp::ImageBuffer solid(11, 9);
+        solid.fill(33, 145, 222, 180);
+        const dsp::ImageBuffer solidOut = boxBlur(solid, 3, dsp::BorderMode::Mirror);
+        bool solidExact = checkAllEqualAlpha(solid, solidOut);
+        for (std::size_t i = 0; solidExact && i < solid.byteCount(); i += 4) {
+            if (solidOut.data()[i + 0] != 33 || solidOut.data()[i + 1] != 145 ||
+                solidOut.data()[i + 2] != 222) {
+                solidExact = false;
+            }
+        }
+        CHECK(solidExact, "boxBlur constant invariance & alpha");
+
+        const dsp::ImageBuffer tex = makeTextured(11, 9);
+        for (int radius : {1, 3}) {
+            const int area = (2 * radius + 1) * (2 * radius + 1);
+            for (dsp::BorderMode mode :
+                 {dsp::BorderMode::Clamp, dsp::BorderMode::Mirror, dsp::BorderMode::Zero}) {
+                const dsp::ImageBuffer got = boxBlur(tex, radius, mode);
+                bool exact = checkAllEqualAlpha(tex, got);
+                for (int y = 0; exact && y < tex.height(); ++y) {
+                    for (int x = 0; exact && x < tex.width(); ++x) {
+                        for (int c = 0; c < 3; ++c) {
+                            int sum = 0;
+                            for (int dy = -radius; dy <= radius; ++dy) {
+                                for (int dx = -radius; dx <= radius; ++dx) {
+                                    sum += static_cast<int>(tex.at(x + dx, y + dy, c, mode));
+                                }
+                            }
+                            const std::uint8_t ref =
+                                dsp::clamp8(static_cast<double>(sum) / static_cast<double>(area));
+                            if (got.pixel(x, y)[c] != ref) {
+                                exact = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                CHECK(exact, "boxBlur bit-exact match with 2D reference");
+            }
+        }
+
+        // 1x5 窄图且 radius=4 > width
+        const dsp::ImageBuffer strip = makeTextured(1, 5);
+        const dsp::ImageBuffer stripOut = boxBlur(strip, 4, dsp::BorderMode::Mirror);
+        bool stripExact = checkAllEqualAlpha(strip, stripOut);
+        for (int y = 0; stripExact && y < 5; ++y) {
+            for (int c = 0; c < 3; ++c) {
+                int sum = 0;
+                for (int dy = -4; dy <= 4; ++dy) {
+                    for (int dx = -4; dx <= 4; ++dx) {
+                        sum += static_cast<int>(strip.at(dx, y + dy, c, dsp::BorderMode::Mirror));
+                    }
+                }
+                if (stripOut.pixel(0, y)[c] != dsp::clamp8(static_cast<double>(sum) / 81.0)) {
+                    stripExact = false;
+                }
+            }
+        }
+        CHECK(stripExact, "boxBlur 1x5 radius=4 Mirror bit-exact");
+    }
+
+    // 4. 拉普拉斯锐化：常量不变性、4/8 邻域数值验证、溢出截断与 Alpha 保留
+    {
+        dsp::ImageBuffer solid(6, 6);
+        solid.fill(120, 90, 60, 170);
+        const dsp::ImageBuffer s4 = sharpenLaplacian(solid, 1.0, false);
+        const dsp::ImageBuffer s8 = sharpenLaplacian(solid, 1.0, true);
+        bool exact = checkAllEqualAlpha(solid, s4) && checkAllEqualAlpha(solid, s8);
+        for (std::size_t i = 0; exact && i < solid.byteCount(); i += 4) {
+            if (s4.data()[i] != 120 || s8.data()[i] != 120) exact = false;
+        }
+        CHECK(exact, "sharpenLaplacian constant invariance & alpha");
+
+        // 构造 5x5 局部测试块，中心 (2,2) 值 100，4 邻域 80，对角邻域 60
+        dsp::ImageBuffer patch(5, 5);
+        patch.fill(50, 50, 50, 210);
+        patch.pixel(2, 2)[0] = 100;
+        patch.pixel(2, 1)[0] = 80;
+        patch.pixel(2, 3)[0] = 80;
+        patch.pixel(1, 2)[0] = 80;
+        patch.pixel(3, 2)[0] = 80;
+        patch.pixel(1, 1)[0] = 60;
+        patch.pixel(3, 1)[0] = 60;
+        patch.pixel(1, 3)[0] = 60;
+        patch.pixel(3, 3)[0] = 60;
+
+        // 4-邻域：lap = 4*80 - 4*100 = -80；strength=0.5 -> 100 - 0.5*(-80) = 140
+        const dsp::ImageBuffer l4 = sharpenLaplacian(patch, 0.5, false);
+        CHECK(l4.pixel(2, 2)[0] == 140 && l4.pixel(2, 2)[3] == 210,
+              "sharpenLaplacian 4-neighbor numeric");
+
+        // 8-邻域：lap = (4*80 + 4*60) - 8*100 = 560 - 800 = -240；strength=0.25 -> 100 + 60 = 160
+        const dsp::ImageBuffer l8 = sharpenLaplacian(patch, 0.25, true);
+        CHECK(l8.pixel(2, 2)[0] == 160 && l8.pixel(2, 2)[3] == 210,
+              "sharpenLaplacian 8-neighbor numeric");
+
+        // 强锐化饱和截断测试（不出现无符号回绕）
+        dsp::ImageBuffer sat(5, 5);
+        sat.fill(20, 20, 20, 255);
+        sat.pixel(2, 2)[0] = 240;
+        const dsp::ImageBuffer satOut = sharpenLaplacian(sat, 1.5, true);
+        CHECK(satOut.pixel(2, 2)[0] == 255 && satOut.pixel(1, 2)[0] == 0,
+              "sharpenLaplacian saturation clamp [0, 255]");
+    }
+
+    // 5. USM 锐化：常量不变性、阶跃边缘对比度增强、噪声阈值抑制
+    {
+        dsp::ImageBuffer solid(12, 10);
+        solid.fill(100, 150, 200, 190);
+        const dsp::ImageBuffer solidOut = sharpenUSM(solid, 1.5, 1.2, 0);
+        bool solidExact = checkAllEqualAlpha(solid, solidOut);
+        for (std::size_t i = 0; solidExact && i < solid.byteCount(); i += 4) {
+            if (solidOut.data()[i + 0] != 100 || solidOut.data()[i + 1] != 150 ||
+                solidOut.data()[i + 2] != 200) {
+                solidExact = false;
+            }
+        }
+        CHECK(solidExact, "sharpenUSM constant invariance & alpha");
+
+        // 阶跃边缘（左 80，右 180）
+        dsp::ImageBuffer step(24, 8);
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 24; ++x) {
+                const std::uint8_t v = (x < 12) ? 80 : 180;
+                std::uint8_t *p = step.pixel(x, y);
+                p[0] = v;
+                p[1] = v;
+                p[2] = v;
+                p[3] = 220;
+            }
+        }
+        const dsp::ImageBuffer stepOut = sharpenUSM(step, 1.0, 1.5, 0, dsp::BorderMode::Clamp);
+        CHECK(stepOut.pixel(11, 4)[0] < 80, "sharpenUSM dark edge drops");
+        CHECK(stepOut.pixel(12, 4)[0] > 180, "sharpenUSM bright edge rises");
+        CHECK(stepOut.pixel(0, 4)[0] == 80 && stepOut.pixel(23, 4)[0] == 180,
+              "sharpenUSM far flat regions unchanged");
+        CHECK(checkAllEqualAlpha(step, stepOut), "sharpenUSM preserves alpha");
+
+        // 阈值抑制：平坦区微弱噪点被阈值保护，强边缘正常增强
+        dsp::ImageBuffer noisyStep = step.clone();
+        noisyStep.pixel(2, 4)[0] = 84; // 仅 +4 的微弱噪点
+        const dsp::ImageBuffer thrOut = sharpenUSM(noisyStep, 1.5, 1.5, 12, dsp::BorderMode::Clamp);
+        CHECK(thrOut.pixel(2, 4)[0] == 84, "sharpenUSM threshold suppresses small noise");
+        CHECK(thrOut.pixel(12, 4)[0] > 180, "sharpenUSM threshold still sharpens strong edge");
+    }
+
+    // 6. applyDetail 与 Pipeline 端到端集成测试
+    {
+        DetailParams identity;
+        CHECK(identity.isIdentity(), "DetailParams default is identity");
+        identity.smoothMethod = SmoothMethod::Gaussian;
+        identity.smoothStrength = 0.0;
+        CHECK(identity.isIdentity(), "DetailParams zero smoothStrength is identity");
+        identity.smoothStrength = 50.0;
+        CHECK(!identity.isIdentity(), "DetailParams active smooth is not identity");
+
+        const dsp::ImageBuffer tex = makeTextured(16, 12);
+        dsp::Pipeline pipe;
+        pipe.setSource(tex);
+        dsp::AdjustParams ap;
+        ap.geometry.quarterTurns = 1; // 16x12 -> 12x16
+        ap.detail.smoothMethod = SmoothMethod::Box;
+        ap.detail.boxRadius = 1;
+        ap.detail.smoothStrength = 60.0;
+        ap.detail.sharpenMethod = SharpenMethod::USM;
+        ap.detail.sharpenAmount = 40.0;
+        ap.detail.usmRadius = 1.2;
+        ap.detail.usmThreshold = 4;
+        pipe.setParams(ap);
+
+        const dsp::ImageBuffer out = pipe.apply();
+        CHECK(out.width() == 12 && out.height() == 16, "Pipeline geometry + detail size");
+    }
+}
+
 int main()
 {
     testImageBuffer();
     testColorSpace();
     testGeometry();
+    testSpatialFilter();
     if (g_failures == 0) {
         std::printf("ALL TESTS PASSED\n");
         return 0;

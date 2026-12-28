@@ -14,7 +14,14 @@ ImageBuffer Pipeline::applyTo(const ImageBuffer &source, const AdjustParams &par
     // 1. 构图与几何变换（旋转、翻转、裁剪）
     ImageBuffer result = geometry::applyGeometry(source, params.geometry);
 
-    // TODO: 按顺序接入后续处理模块（光影调色、曲线、色彩、滤波、去雾、美颜）
+    // TODO: 接入光影调色、曲线、色彩调节（成员 A 模块）
+
+    // 2. 空间域细节处理（先平滑降噪、后锐化增强）
+    if (!params.detail.isIdentity()) {
+        result = filter::applyDetail(result, params.detail);
+    }
+
+    // TODO: 接入去雾、文字水印、局部美颜等后续模块
     return result;
 }
 
