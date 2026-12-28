@@ -77,6 +77,7 @@ qt_add_qml_module(DSImageProcessor
         qml/components/CompareView.qml
         qml/panels/CropPanel.qml
         qml/panels/CropOverlay.qml
+        qml/panels/DetailPanel.qml
         qml/panels/HistogramPanel.qml
         qml/panels/CurvesPanel.qml
         qml/panels/BeautyPanel.qml

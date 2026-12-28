@@ -268,6 +268,97 @@ void AppController::resetGeometry()
     requestPreview();
 }
 
+void AppController::setSmoothMethod(int method)
+{
+    const int clamped = std::clamp(method, 0, 2);
+    const auto m = static_cast<filter::SmoothMethod>(clamped);
+    if (m_params.detail.smoothMethod == m) return;
+    m_params.detail.smoothMethod = m;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::setGaussianSigma(double sigma)
+{
+    const double clamped = std::clamp(sigma, 0.1, 10.0);
+    if (std::fabs(m_params.detail.gaussianSigma - clamped) < 1e-6) return;
+    m_params.detail.gaussianSigma = clamped;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::setBoxRadius(int radius)
+{
+    const int clamped = std::clamp(radius, 1, 20);
+    if (m_params.detail.boxRadius == clamped) return;
+    m_params.detail.boxRadius = clamped;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::setSmoothStrength(double strength)
+{
+    const double clamped = std::clamp(strength, 0.0, 100.0);
+    if (std::fabs(m_params.detail.smoothStrength - clamped) < 1e-6) return;
+    m_params.detail.smoothStrength = clamped;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::setSharpenMethod(int method)
+{
+    const int clamped = std::clamp(method, 0, 3);
+    const auto m = static_cast<filter::SharpenMethod>(clamped);
+    if (m_params.detail.sharpenMethod == m) return;
+    m_params.detail.sharpenMethod = m;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::setSharpenAmount(double amount)
+{
+    const double clamped = std::clamp(amount, 0.0, 100.0);
+    if (std::fabs(m_params.detail.sharpenAmount - clamped) < 1e-6) return;
+    m_params.detail.sharpenAmount = clamped;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::setUsmRadius(double radius)
+{
+    const double clamped = std::clamp(radius, 0.3, 8.0);
+    if (std::fabs(m_params.detail.usmRadius - clamped) < 1e-6) return;
+    m_params.detail.usmRadius = clamped;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::setUsmThreshold(int threshold)
+{
+    const int clamped = std::clamp(threshold, 0, 64);
+    if (m_params.detail.usmThreshold == clamped) return;
+    m_params.detail.usmThreshold = clamped;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::setDetailBorderMode(int mode)
+{
+    const int clamped = std::clamp(mode, 0, 2);
+    const auto m = static_cast<BorderMode>(clamped);
+    if (m_params.detail.borderMode == m) return;
+    m_params.detail.borderMode = m;
+    emit detailChanged();
+    requestPreview();
+}
+
+void AppController::resetDetail()
+{
+    m_params.detail = filter::DetailParams{};
+    emit detailChanged();
+    requestPreview();
+}
+
 bool AppController::loadImage(const QString &fileUrl)
 {
     const QUrl url(fileUrl);
@@ -287,10 +378,12 @@ bool AppController::loadImage(const QString &fileUrl)
     m_renderPending = false;
 
     m_params.geometry = geometry::GeometryParams{};
+    m_params.detail = filter::DetailParams{};
     m_cropEditMode = false;
     emit geometryChanged();
     emit cropChanged();
     emit cropEditModeChanged();
+    emit detailChanged();
     m_imageWidth = fullBuf.width();
     m_imageHeight = fullBuf.height();
     emit imageSizeChanged();

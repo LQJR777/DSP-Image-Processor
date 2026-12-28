@@ -96,7 +96,7 @@ g++ -std=c++17 -I src src/core/ImageBuffer.cpp src/core/ColorSpace.cpp tests/tes
 - [x] 裁剪与旋转
 - [ ] 光影调色、曲线与直方图均衡
 - [ ] 色彩调节与 HSL 分色
-- [ ] 锐化与平滑滤波
+- [x] 锐化与平滑滤波
 - [ ] 文字工具与可见水印
 - [ ] 图像去雾
 - [ ] 人脸检测与局部美颜

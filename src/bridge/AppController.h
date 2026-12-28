@@ -42,6 +42,18 @@ class AppController : public QObject {
     Q_PROPERTY(bool cropApplied READ cropApplied NOTIFY cropChanged)
     Q_PROPERTY(bool cropEditMode READ cropEditMode WRITE setCropEditMode NOTIFY cropEditModeChanged)
 
+    // 空间域细节处理参数
+    Q_PROPERTY(int smoothMethod READ smoothMethod WRITE setSmoothMethod NOTIFY detailChanged)
+    Q_PROPERTY(double gaussianSigma READ gaussianSigma WRITE setGaussianSigma NOTIFY detailChanged)
+    Q_PROPERTY(int boxRadius READ boxRadius WRITE setBoxRadius NOTIFY detailChanged)
+    Q_PROPERTY(double smoothStrength READ smoothStrength WRITE setSmoothStrength NOTIFY detailChanged)
+    Q_PROPERTY(int sharpenMethod READ sharpenMethod WRITE setSharpenMethod NOTIFY detailChanged)
+    Q_PROPERTY(double sharpenAmount READ sharpenAmount WRITE setSharpenAmount NOTIFY detailChanged)
+    Q_PROPERTY(double usmRadius READ usmRadius WRITE setUsmRadius NOTIFY detailChanged)
+    Q_PROPERTY(int usmThreshold READ usmThreshold WRITE setUsmThreshold NOTIFY detailChanged)
+    Q_PROPERTY(int detailBorderMode READ detailBorderMode WRITE setDetailBorderMode NOTIFY detailChanged)
+    Q_PROPERTY(bool detailActive READ detailActive NOTIFY detailChanged)
+
 public:
     explicit AppController(QObject *parent = nullptr);
 
@@ -79,6 +91,27 @@ public:
     void setAutoCropAfterRotate(bool autoCrop);
     void setCropEditMode(bool enabled);
 
+    int smoothMethod() const noexcept { return static_cast<int>(m_params.detail.smoothMethod); }
+    double gaussianSigma() const noexcept { return m_params.detail.gaussianSigma; }
+    int boxRadius() const noexcept { return m_params.detail.boxRadius; }
+    double smoothStrength() const noexcept { return m_params.detail.smoothStrength; }
+    int sharpenMethod() const noexcept { return static_cast<int>(m_params.detail.sharpenMethod); }
+    double sharpenAmount() const noexcept { return m_params.detail.sharpenAmount; }
+    double usmRadius() const noexcept { return m_params.detail.usmRadius; }
+    int usmThreshold() const noexcept { return m_params.detail.usmThreshold; }
+    int detailBorderMode() const noexcept { return static_cast<int>(m_params.detail.borderMode); }
+    bool detailActive() const noexcept { return !m_params.detail.isIdentity(); }
+
+    void setSmoothMethod(int method);
+    void setGaussianSigma(double sigma);
+    void setBoxRadius(int radius);
+    void setSmoothStrength(double strength);
+    void setSharpenMethod(int method);
+    void setSharpenAmount(double amount);
+    void setUsmRadius(double radius);
+    void setUsmThreshold(int threshold);
+    void setDetailBorderMode(int mode);
+
     Q_INVOKABLE bool loadImage(const QString &fileUrl);
     Q_INVOKABLE bool saveImage(const QString &fileUrl);
 
@@ -93,6 +126,9 @@ public:
     Q_INVOKABLE void clearCrop();
     Q_INVOKABLE void resetGeometry();
 
+    // 空间域细节处理交互接口
+    Q_INVOKABLE void resetDetail();
+
     void requestPreview();
 
 signals:
@@ -105,6 +141,7 @@ signals:
     void geometryChanged();
     void cropChanged();
     void cropEditModeChanged();
+    void detailChanged();
     void errorOccurred(const QString &message);
 
 private:

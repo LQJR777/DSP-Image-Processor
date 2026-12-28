@@ -345,11 +345,9 @@ ApplicationWindow {
                         Layout.preferredHeight: 280
                     }
 
-                    // 3: 细节处理（占位，后续接入滤波与锐化）
-                    Column {
+                    // 3: 细节处理（平滑滤波与锐化增强）
+                    DetailPanel {
                         Layout.fillWidth: true
-                        spacing: 8
-                        Label { text: qsTr("细节处理（待接入）"); color: "#9e9e9e" }
                     }
 
                     // 4: 图像去雾
