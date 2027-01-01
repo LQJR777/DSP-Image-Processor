@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ImageBuffer.h"
+#include "core/advanced/Watermark.h"
 #include "core/basic/Geometry.h"
 #include "core/basic/SpatialFilter.h"
 
@@ -23,6 +24,10 @@ struct AdjustParams {
     // 去雾与美颜 [0, 100]
     double dehaze = 0.0;
     double skinSmooth = 0.0;
+
+    // 文字工具（支持多文本框按顺序叠加）与可见水印
+    std::vector<watermark::TextOverlayParams> textLayers;
+    watermark::WatermarkParams watermark;
 };
 
 // 非破坏性处理管线：保留原图，按当前参数重新计算输出

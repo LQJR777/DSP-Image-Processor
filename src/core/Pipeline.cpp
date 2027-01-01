@@ -21,7 +21,15 @@ ImageBuffer Pipeline::applyTo(const ImageBuffer &source, const AdjustParams &par
         result = filter::applyDetail(result, params.detail);
     }
 
-    // TODO: 接入去雾、文字水印、局部美颜等后续模块
+    // TODO: 接入去雾、局部美颜等后续模块
+
+    // 3. 文字工具（多文本框顺序叠加）与可见水印（置管线末段，避免被滤波模糊或被裁剪破坏排版）
+    if (!params.textLayers.empty()) {
+        watermark::applyTextOverlaysInPlace(result, params.textLayers);
+    }
+    if (params.watermark.isActive()) {
+        watermark::applyWatermarkInPlace(result, params.watermark);
+    }
     return result;
 }
 

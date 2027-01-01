@@ -1,6 +1,7 @@
 #include "core/ColorSpace.h"
 #include "core/ImageBuffer.h"
 #include "core/Pipeline.h"
+#include "core/advanced/Watermark.h"
 #include "core/basic/Geometry.h"
 #include "core/basic/SpatialFilter.h"
 
@@ -551,12 +552,242 @@ static void testSpatialFilter()
     }
 }
 
+static void testWatermark()
+{
+    using namespace dsp::watermark;
+
+    // 1. 预乘 Alpha 与反预乘往返精度，以及旋转白色印章无黑边伪影
+    {
+        dsp::ImageBuffer src(3, 1);
+        src.pixel(0, 0)[0] = 200; src.pixel(0, 0)[1] = 100; src.pixel(0, 0)[2] = 50; src.pixel(0, 0)[3] = 128;
+        src.pixel(1, 0)[0] = 255; src.pixel(1, 0)[1] = 255; src.pixel(1, 0)[2] = 255; src.pixel(1, 0)[3] = 0;
+        src.pixel(2, 0)[0] = 10;  src.pixel(2, 0)[1] = 20;  src.pixel(2, 0)[2] = 30;  src.pixel(2, 0)[3] = 255;
+
+        const dsp::ImageBuffer pm = premultiplyAlpha(src);
+        CHECK(pm.pixel(0, 0)[0] == 100 && pm.pixel(0, 0)[3] == 128, "premultiply half alpha");
+        CHECK(pm.pixel(1, 0)[0] == 0 && pm.pixel(1, 0)[3] == 0, "premultiply zero alpha");
+        CHECK(pm.pixel(2, 0)[0] == 10 && pm.pixel(2, 0)[3] == 255, "premultiply opaque");
+
+        const dsp::ImageBuffer unpm = unpremultiplyAlpha(pm);
+        CHECK(std::abs(static_cast<int>(unpm.pixel(0, 0)[0]) - 200) <= 2 &&
+                  std::abs(static_cast<int>(unpm.pixel(0, 0)[1]) - 100) <= 2 &&
+                  unpm.pixel(0, 0)[3] == 128,
+              "unpremultiply round-trip");
+        CHECK(unpm.pixel(1, 0)[0] == 0 && unpm.pixel(1, 0)[3] == 0, "unpremultiply zero alpha");
+
+        // 白色实心方块 + 透明外圈旋转 30° 后，半透明抗锯齿边缘 RGB 应保持接近 255（无黑边）
+        dsp::ImageBuffer whiteStamp(16, 16);
+        whiteStamp.fill(0, 0, 0, 0);
+        for (int y = 4; y < 12; ++y) {
+            for (int x = 4; x < 12; ++x) {
+                std::uint8_t *p = whiteStamp.pixel(x, y);
+                p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
+            }
+        }
+        const dsp::ImageBuffer rot = rotateStamp(whiteStamp, 30.0);
+        bool foundSemiTransparent = false;
+        bool noDarkHalo = true;
+        for (std::size_t i = 0; i < rot.byteCount(); i += 4) {
+            const std::uint8_t a = rot.data()[i + 3];
+            if (a > 10 && a < 245) {
+                foundSemiTransparent = true;
+                if (rot.data()[i + 0] < 245 || rot.data()[i + 1] < 245 || rot.data()[i + 2] < 245) {
+                    noDarkHalo = false;
+                }
+            }
+        }
+        CHECK(foundSemiTransparent && noDarkHalo, "rotateStamp premultiplied has no dark halo");
+    }
+
+    // 2. compositeAlpha：不透明底图、全透明底图、零不透明度、越界裁切
+    {
+        dsp::ImageBuffer dst(8, 8);
+        dst.fill(0, 100, 200, 255);
+
+        dsp::ImageBuffer stamp(4, 4);
+        stamp.fill(200, 100, 0, 255);
+
+        // opacity = 0.0 -> 原图不变
+        dsp::ImageBuffer zeroOp = dst.clone();
+        compositeAlpha(zeroOp, stamp, 2, 2, 0.0);
+        CHECK(zeroOp.pixel(2, 2)[0] == 0 && zeroOp.pixel(2, 2)[2] == 200, "compositeAlpha opacity=0");
+
+        // opacity = 0.5 -> (100, 100, 100, 255)
+        dsp::ImageBuffer halfOp = dst.clone();
+        compositeAlpha(halfOp, stamp, 2, 2, 0.5);
+        CHECK(halfOp.pixel(2, 2)[0] == 100 && halfOp.pixel(2, 2)[1] == 100 &&
+                  halfOp.pixel(2, 2)[2] == 100 && halfOp.pixel(2, 2)[3] == 255,
+              "compositeAlpha opaque dst opacity=0.5");
+        CHECK(halfOp.pixel(1, 2)[0] == 0 && halfOp.pixel(6, 2)[0] == 0,
+              "compositeAlpha outside stamp untouched");
+
+        // 全透明底图 (0,0,0,0) 上叠加纯白半透明，RGB 必须保持 255（不发黑），Alpha 为 128
+        dsp::ImageBuffer transparentDst(6, 6);
+        transparentDst.fill(0, 0, 0, 0);
+        dsp::ImageBuffer white(2, 2);
+        white.fill(255, 255, 255, 255);
+        compositeAlpha(transparentDst, white, 2, 2, 0.5);
+        CHECK(transparentDst.pixel(2, 2)[0] == 255 && transparentDst.pixel(2, 2)[1] == 255 &&
+                  transparentDst.pixel(2, 2)[2] == 255 &&
+                  std::abs(static_cast<int>(transparentDst.pixel(2, 2)[3]) - 128) <= 1,
+              "compositeAlpha transparent dst Porter-Duff");
+
+        // 负坐标与超右下边界部分越界裁切
+        dsp::ImageBuffer clipped = dst.clone();
+        compositeAlpha(clipped, stamp, -2, -2, 1.0);
+        compositeAlpha(clipped, stamp, 6, 6, 1.0);
+        CHECK(clipped.pixel(0, 0)[0] == 200 && clipped.pixel(1, 1)[0] == 200 &&
+                  clipped.pixel(2, 2)[0] == 0,
+              "compositeAlpha negative offset clip");
+        CHECK(clipped.pixel(7, 7)[0] == 200 && clipped.pixel(5, 5)[0] == 0,
+              "compositeAlpha bottom-right offset clip");
+    }
+
+    // 3. applyTextOverlay：居中定位与旋转叠加
+    {
+        dsp::ImageBuffer canvas(40, 30);
+        canvas.fill(30, 30, 30, 255);
+        auto stamp = std::make_shared<dsp::ImageBuffer>(10, 4);
+        stamp->fill(255, 0, 0, 255);
+
+        TextOverlayParams tp;
+        tp.enabled = true;
+        tp.stamp = stamp;
+        tp.posX = 0.5;
+        tp.posY = 0.5;
+        tp.angle = 90.0; // 10x4 -> 4x10
+        tp.opacity = 100.0;
+
+        const dsp::ImageBuffer out = applyTextOverlay(canvas, tp);
+        // 中心 (20, 15) 应为红色，且竖向延伸（y=11..18）为红、横向远处（x=15）保持灰
+        CHECK(out.pixel(20, 15)[0] == 255 && out.pixel(20, 11)[0] == 255 &&
+                  out.pixel(15, 15)[0] == 30,
+              "applyTextOverlay centered 90deg placement");
+    }
+
+    // 4. applyWatermark：单点图标缩放 + 旋转平铺四角覆盖
+    {
+        dsp::ImageBuffer canvas(120, 100);
+        canvas.fill(20, 20, 20, 255);
+
+        auto icon = std::make_shared<dsp::ImageBuffer>(40, 20);
+        icon->fill(0, 220, 0, 255);
+
+        // 单点图标缩放模式（targetScale=20% -> 短边100的20%即长边20 -> 20x10）
+        WatermarkParams singleWp;
+        singleWp.enabled = true;
+        singleWp.mode = WatermarkMode::Single;
+        singleWp.stamp = icon;
+        singleWp.scaleStampToTarget = true;
+        singleWp.targetScale = 20.0;
+        singleWp.posX = 0.5;
+        singleWp.posY = 0.5;
+        singleWp.angle = 0.0;
+        singleWp.opacity = 50.0;
+
+        const dsp::ImageBuffer singleOut = applyWatermark(canvas, singleWp);
+        CHECK(singleOut.pixel(60, 50)[1] > 100 && singleOut.pixel(10, 10)[1] == 20,
+              "applyWatermark single scaled icon");
+
+        // 旋转平铺模式（-30°，错位排布，验证四个象限均被覆盖）
+        auto tileStamp = std::make_shared<dsp::ImageBuffer>(12, 6);
+        tileStamp->fill(255, 255, 255, 255);
+
+        WatermarkParams tiledWp;
+        tiledWp.enabled = true;
+        tiledWp.mode = WatermarkMode::Tiled;
+        tiledWp.stamp = tileStamp;
+        tiledWp.angle = -30.0;
+        tiledWp.opacity = 40.0;
+        tiledWp.spacingX = 80.0;
+        tiledWp.spacingY = 80.0;
+        tiledWp.stagger = true;
+
+        const dsp::ImageBuffer tiledOut = applyWatermark(canvas, tiledWp);
+        auto countModifiedInRegion = [&](int x0, int y0, int x1, int y1) {
+            int cnt = 0;
+            for (int y = y0; y < y1; ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    if (tiledOut.pixel(x, y)[0] > 20) ++cnt;
+                }
+            }
+            return cnt;
+        };
+        CHECK(countModifiedInRegion(0, 0, 60, 50) > 20, "tiled watermark covers top-left quadrant");
+        CHECK(countModifiedInRegion(60, 0, 120, 50) > 20, "tiled watermark covers top-right quadrant");
+        CHECK(countModifiedInRegion(0, 50, 60, 100) > 20, "tiled watermark covers bottom-left quadrant");
+        CHECK(countModifiedInRegion(60, 50, 120, 100) > 20, "tiled watermark covers bottom-right quadrant");
+
+        // opacity = 0 时恒等不变
+        tiledWp.opacity = 0.0;
+        const dsp::ImageBuffer zeroTiled = applyWatermark(canvas, tiledWp);
+        CHECK(zeroTiled.pixel(60, 50)[0] == 20 && zeroTiled.pixel(10, 10)[0] == 20,
+              "tiled watermark opacity=0 identity");
+    }
+
+    // 5. Pipeline 端到端集成（Geometry + Detail + 多文本框叠加顺序 + Watermark）
+    {
+        dsp::ImageBuffer src(32, 24);
+        src.fill(60, 80, 100, 255);
+
+        auto redStamp = std::make_shared<dsp::ImageBuffer>(8, 8);
+        redStamp->fill(255, 0, 0, 255);
+        auto greenStamp = std::make_shared<dsp::ImageBuffer>(4, 4);
+        greenStamp->fill(0, 255, 0, 255);
+        auto wmStamp = std::make_shared<dsp::ImageBuffer>(6, 6);
+        wmStamp->fill(255, 200, 0, 255);
+
+        dsp::Pipeline pipe;
+        pipe.setSource(src);
+        dsp::AdjustParams ap;
+        ap.geometry.quarterTurns = 1; // 32x24 -> 24x32
+        ap.detail.smoothMethod = dsp::filter::SmoothMethod::Box;
+        ap.detail.boxRadius = 1;
+        ap.detail.smoothStrength = 50.0;
+
+        TextOverlayParams layer1;
+        layer1.enabled = true;
+        layer1.stamp = redStamp;
+        layer1.posX = 0.5;
+        layer1.posY = 0.5;
+        layer1.opacity = 100.0;
+
+        TextOverlayParams layer2;
+        layer2.enabled = true;
+        layer2.stamp = greenStamp;
+        layer2.posX = 0.5;
+        layer2.posY = 0.5;
+        layer2.opacity = 100.0;
+
+        ap.textLayers.push_back(layer1);
+        ap.textLayers.push_back(layer2);
+
+        ap.watermark.enabled = true;
+        ap.watermark.mode = WatermarkMode::Single;
+        ap.watermark.stamp = wmStamp;
+        ap.watermark.posX = 0.2;
+        ap.watermark.posY = 0.2;
+        ap.watermark.opacity = 50.0;
+        pipe.setParams(ap);
+
+        const dsp::ImageBuffer out = pipe.apply();
+        CHECK(out.width() == 24 && out.height() == 32, "Pipeline watermark output size");
+        // 中心应由后添加的绿色图层覆盖，外围 (9, 16) 保留先添加的红色图层
+        CHECK(out.pixel(12, 16)[1] == 255 && out.pixel(12, 16)[0] == 0,
+              "Pipeline multi-text z-order top layer");
+        CHECK(out.pixel(9, 16)[0] == 255 && out.pixel(9, 16)[1] == 0,
+              "Pipeline multi-text z-order bottom layer");
+        CHECK(out.pixel(5, 6)[0] > 100, "Pipeline watermark applied");
+    }
+}
+
 int main()
 {
     testImageBuffer();
     testColorSpace();
     testGeometry();
     testSpatialFilter();
+    testWatermark();
     if (g_failures == 0) {
         std::printf("ALL TESTS PASSED\n");
         return 0;

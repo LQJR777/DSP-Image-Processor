@@ -36,6 +36,8 @@ add_library(dsp_core STATIC
     src/core/basic/Geometry.cpp
     src/core/basic/SpatialFilter.h
     src/core/basic/SpatialFilter.cpp
+    src/core/advanced/Watermark.h
+    src/core/advanced/Watermark.cpp
     src/core/Pipeline.h
     src/core/Pipeline.cpp
 )
