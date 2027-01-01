@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import "panels"
@@ -11,8 +12,13 @@ ApplicationWindow {
     visible: true
     title: qsTr("DSP Image Processor")
     color: "#121212"
+    Material.theme: Material.Dark
+    Material.accent: "#1e88e5"
+    Material.primary: "#263238"
+    Material.background: "#121212"
+    Material.foreground: "#f0f0f0"
 
-    // 当前选中的功能工具索引：0=裁剪构图, 1=调色, 2=曲线, 3=细节, 4=去雾, 5=美颜
+    // 当前选中的功能工具索引：0=裁剪构图, 1=调色, 2=曲线, 3=细节, 4=去雾, 5=美颜, 6=文字水印
     property int activeTool: 0
     property real canvasZoom: 1.0
     property real panX: 0.0
@@ -98,7 +104,7 @@ ApplicationWindow {
 
         // 左侧工具栏
         Rectangle {
-            Layout.preferredWidth: 88
+            Layout.preferredWidth: 96
             Layout.fillHeight: true
             color: "#1a1a1a"
             Column {
@@ -108,17 +114,36 @@ ApplicationWindow {
                 spacing: 8
                 Repeater {
                     model: [qsTr("构图"), qsTr("调色"), qsTr("曲线"),
-                            qsTr("细节"), qsTr("去雾"), qsTr("美颜")]
-                    delegate: Button {
-                        width: 72
-                        height: 44
+                            qsTr("细节"), qsTr("去雾"), qsTr("美颜"), qsTr("文字水印")]
+                    delegate: AbstractButton {
+                        id: toolBtn
+                        width: 84
+                        height: 42
                         text: modelData
-                        highlighted: root.activeTool === index
+                        hoverEnabled: true
+                        readonly property bool isActive: root.activeTool === index
                         onClicked: {
                             root.activeTool = index
                             if (index === 0 && appController.hasImage && !appController.cropEditMode) {
                                 appController.cropEditMode = true
                             }
+                        }
+                        background: Rectangle {
+                            radius: 6
+                            color: toolBtn.isActive
+                                   ? "#1e88e5"
+                                   : (toolBtn.down ? "#363636" : (toolBtn.hovered ? "#2c2c2c" : "#242424"))
+                            border.width: toolBtn.isActive ? 0 : 1
+                            border.color: "#333333"
+                        }
+                        contentItem: Text {
+                            text: toolBtn.text
+                            color: toolBtn.isActive ? "#ffffff" : "#e0e0e0"
+                            font.pixelSize: 13
+                            font.bold: toolBtn.isActive
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideNone
                         }
                     }
                 }
@@ -208,6 +233,16 @@ ApplicationWindow {
                 width: canvasArea.displayW
                 height: canvasArea.displayH
                 lockedAspect: cropPanel.lockedAspect
+            }
+
+            // 文字与单点水印拖拽定位叠加层
+            TextWatermarkOverlay {
+                visible: appController.hasImage && root.activeTool === 6 && preview.implicitWidth > 0
+                x: canvasArea.displayX
+                y: canvasArea.displayY
+                width: canvasArea.displayW
+                height: canvasArea.displayH
+                activeSubTab: watermarkPanel.activeSubTab
             }
 
             // 底部视图缩放控制栏
@@ -355,6 +390,12 @@ ApplicationWindow {
 
                     // 5: 人脸美颜
                     BeautyPanel { Layout.fillWidth: true }
+
+                    // 6: 文字工具与可见水印
+                    WatermarkPanel {
+                        id: watermarkPanel
+                        Layout.fillWidth: true
+                    }
                 }
             }
         }

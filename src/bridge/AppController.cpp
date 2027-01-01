@@ -1,6 +1,8 @@
 #include "bridge/AppController.h"
 
 #include <QCoreApplication>
+#include <QFileInfo>
+#include <QFontDatabase>
 #include <QFutureWatcher>
 #include <QImage>
 #include <QQuickImageProvider>
@@ -11,11 +13,19 @@
 #include <cstring>
 
 #include "bridge/ImageProvider.h"
+#include "bridge/TextRenderer.h"
 
 namespace dsp {
 
 namespace {
 constexpr int kPreviewMaxLongEdge = 1280;
+constexpr double kPi = 3.14159265358979323846;
+
+int relativeSizeToPixels(int relativeSize, int refEdge) noexcept
+{
+    const double px = static_cast<double>(relativeSize) * static_cast<double>(std::max(1, refEdge)) / 1000.0;
+    return std::max(8, static_cast<int>(std::lround(px)));
+}
 
 ImageBuffer toBuffer(const QImage &image)
 {
@@ -38,6 +48,41 @@ double clamp01(double v) noexcept
 AppController::AppController(QObject *parent)
     : QObject(parent)
 {
+    initAvailableFonts();
+}
+
+void AppController::initAvailableFonts()
+{
+    const QStringList allFamilies = QFontDatabase::families();
+    const QStringList preferred = {
+        QStringLiteral("Microsoft YaHei"),
+        QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("SimHei"),
+        QStringLiteral("SimSun"),
+        QStringLiteral("KaiTi"),
+        QStringLiteral("FangSong"),
+        QStringLiteral("Segoe UI"),
+        QStringLiteral("Arial"),
+        QStringLiteral("Georgia"),
+        QStringLiteral("Times New Roman"),
+        QStringLiteral("Consolas")
+    };
+
+    for (const QString &name : preferred) {
+        if (allFamilies.contains(name) && !m_availableFonts.contains(name)) {
+            m_availableFonts.append(name);
+        }
+    }
+    if (m_availableFonts.isEmpty()) {
+        for (int i = 0; i < std::min<int>(12, static_cast<int>(allFamilies.size())); ++i) {
+            m_availableFonts.append(allFamilies[i]);
+        }
+    }
+    if (m_availableFonts.isEmpty()) {
+        m_availableFonts.append(QStringLiteral("Sans Serif"));
+    }
+
+    m_wmFontFamily = m_availableFonts.first();
 }
 
 int AppController::preCropWidth() const noexcept
@@ -359,6 +404,650 @@ void AppController::resetDetail()
     requestPreview();
 }
 
+// ============================================================================
+// 文字工具多文本框参数与交互接口
+// ============================================================================
+
+void AppController::notifyTextOverlayUpdated()
+{
+    ++m_textRevision;
+    emit textOverlayChanged();
+}
+
+bool AppController::textVisible() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].visible : false;
+}
+
+QString AppController::textContent() const
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].content : QString();
+}
+
+QString AppController::textFontFamily() const
+{
+    if (hasSelectedText()) {
+        return m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].fontFamily;
+    }
+    return m_availableFonts.isEmpty() ? QString() : m_availableFonts.first();
+}
+
+int AppController::textFontSize() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].fontSize : 56;
+}
+
+QColor AppController::textColor() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].color : QColor(255, 255, 255);
+}
+
+bool AppController::textBold() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].bold : false;
+}
+
+bool AppController::textItalic() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].italic : false;
+}
+
+bool AppController::textShadow() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].shadow : true;
+}
+
+double AppController::textPosX() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].posX : 0.5;
+}
+
+double AppController::textPosY() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].posY : 0.5;
+}
+
+double AppController::textAngle() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].angle : 0.0;
+}
+
+double AppController::textOpacity() const noexcept
+{
+    return hasSelectedText() ? m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)].opacity : 100.0;
+}
+
+void AppController::setSelectedTextIndex(int index)
+{
+    const int clamped = m_textLayers.empty()
+                            ? -1
+                            : std::clamp(index, 0, static_cast<int>(m_textLayers.size()) - 1);
+    if (m_selectedTextIndex == clamped) return;
+    m_selectedTextIndex = clamped;
+    emit selectedTextChanged();
+    notifyTextOverlayUpdated();
+}
+
+void AppController::addTextLayer()
+{
+    if (!hasImage()) return;
+
+    // 错开默认位置，避免连续新建的文本框完全重叠
+    static constexpr double kDefaultPos[5][2] = {
+        {0.50, 0.50},
+        {0.50, 0.30},
+        {0.50, 0.70},
+        {0.35, 0.42},
+        {0.65, 0.58}
+    };
+    const int slot = static_cast<int>(m_textLayers.size()) % 5;
+
+    TextLayerItem item;
+    item.id = m_nextTextLayerId++;
+    item.visible = true;
+    item.content = QStringLiteral("文字 %1").arg(item.id);
+    item.fontFamily = m_availableFonts.isEmpty() ? QString() : m_availableFonts.first();
+    item.fontSize = 56;
+    item.color = QColor(255, 255, 255);
+    item.bold = false;
+    item.italic = false;
+    item.shadow = true;
+    item.posX = kDefaultPos[slot][0];
+    item.posY = kDefaultPos[slot][1];
+    item.angle = 0.0;
+    item.opacity = 100.0;
+
+    m_textLayers.push_back(std::move(item));
+    m_selectedTextIndex = static_cast<int>(m_textLayers.size()) - 1;
+    emit textLayerListChanged();
+    emit selectedTextChanged();
+    notifyTextOverlayUpdated();
+    requestPreview();
+}
+
+void AppController::removeTextLayer(int index)
+{
+    if (index < 0 || index >= static_cast<int>(m_textLayers.size())) return;
+    m_textLayers.erase(m_textLayers.begin() + index);
+
+    if (m_textLayers.empty()) {
+        m_selectedTextIndex = -1;
+    } else if (m_selectedTextIndex >= static_cast<int>(m_textLayers.size())) {
+        m_selectedTextIndex = static_cast<int>(m_textLayers.size()) - 1;
+    } else if (m_selectedTextIndex > index) {
+        --m_selectedTextIndex;
+    }
+
+    emit textLayerListChanged();
+    emit selectedTextChanged();
+    notifyTextOverlayUpdated();
+    requestPreview();
+}
+
+void AppController::setTextLayerVisible(int index, bool visible)
+{
+    if (index < 0 || index >= static_cast<int>(m_textLayers.size())) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(index)];
+    if (item.visible == visible) return;
+    item.visible = visible;
+    notifyTextOverlayUpdated();
+    requestPreview();
+}
+
+void AppController::setTextLayerPosition(int index, double x, double y)
+{
+    if (index < 0 || index >= static_cast<int>(m_textLayers.size())) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(index)];
+    const double nx = clamp01(x);
+    const double ny = clamp01(y);
+    if (std::fabs(item.posX - nx) < 1e-6 && std::fabs(item.posY - ny) < 1e-6) return;
+    item.posX = nx;
+    item.posY = ny;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+QVariantMap AppController::textLayerInfo(int index) const
+{
+    QVariantMap map;
+    if (index < 0 || index >= static_cast<int>(m_textLayers.size())) return map;
+    const auto &item = m_textLayers[static_cast<std::size_t>(index)];
+    map.insert(QStringLiteral("id"), item.id);
+    map.insert(QStringLiteral("visible"), item.visible);
+    map.insert(QStringLiteral("content"), item.content);
+    map.insert(QStringLiteral("posX"), item.posX);
+    map.insert(QStringLiteral("posY"), item.posY);
+    map.insert(QStringLiteral("boxNormW"), item.boxNormW);
+    map.insert(QStringLiteral("boxNormH"), item.boxNormH);
+    map.insert(QStringLiteral("color"), item.color);
+    return map;
+}
+
+void AppController::setTextVisible(bool visible)
+{
+    if (!hasSelectedText()) return;
+    setTextLayerVisible(m_selectedTextIndex, visible);
+}
+
+void AppController::setTextContent(const QString &content)
+{
+    if (!hasSelectedText()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    if (item.content == content) return;
+    item.content = content;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextFontFamily(const QString &family)
+{
+    if (!hasSelectedText() || family.isEmpty()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    if (item.fontFamily == family) return;
+    item.fontFamily = family;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextFontSize(int size)
+{
+    if (!hasSelectedText()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    const int clamped = std::clamp(size, 16, 160);
+    if (item.fontSize == clamped) return;
+    item.fontSize = clamped;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextColor(const QColor &color)
+{
+    if (!hasSelectedText() || !color.isValid()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    if (item.color == color) return;
+    item.color = color;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextBold(bool bold)
+{
+    if (!hasSelectedText()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    if (item.bold == bold) return;
+    item.bold = bold;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextItalic(bool italic)
+{
+    if (!hasSelectedText()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    if (item.italic == italic) return;
+    item.italic = italic;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextShadow(bool shadow)
+{
+    if (!hasSelectedText()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    if (item.shadow == shadow) return;
+    item.shadow = shadow;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextAngle(double angle)
+{
+    if (!hasSelectedText()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    const double clamped = std::clamp(angle, -180.0, 180.0);
+    const double normalized = (std::fabs(clamped) < 1e-6) ? 0.0 : clamped;
+    if (std::fabs(item.angle - normalized) < 1e-6) return;
+    item.angle = normalized;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextOpacity(double opacity)
+{
+    if (!hasSelectedText()) return;
+    auto &item = m_textLayers[static_cast<std::size_t>(m_selectedTextIndex)];
+    const double clamped = std::clamp(opacity, 0.0, 100.0);
+    if (std::fabs(item.opacity - clamped) < 1e-6) return;
+    item.opacity = clamped;
+    notifyTextOverlayUpdated();
+    if (item.visible) requestPreview();
+}
+
+void AppController::setTextPosition(double x, double y)
+{
+    if (!hasSelectedText()) return;
+    setTextLayerPosition(m_selectedTextIndex, x, y);
+}
+
+void AppController::clearTextLayers()
+{
+    if (m_textLayers.empty() && m_selectedTextIndex == -1) return;
+    m_textLayers.clear();
+    m_params.textLayers.clear();
+    m_selectedTextIndex = -1;
+    m_nextTextLayerId = 1;
+    emit textLayerListChanged();
+    emit selectedTextChanged();
+    notifyTextOverlayUpdated();
+    requestPreview();
+}
+
+void AppController::resetTextOverlay()
+{
+    clearTextLayers();
+}
+
+// ============================================================================
+// 可见水印参数与交互接口
+// ============================================================================
+
+void AppController::setWmEnabled(bool enabled)
+{
+    if (m_params.watermark.enabled == enabled) return;
+    m_params.watermark.enabled = enabled;
+    emit watermarkChanged();
+    requestPreview();
+}
+
+void AppController::setWmSourceType(int sourceType)
+{
+    const int clamped = std::clamp(sourceType, 0, 1);
+    if (m_wmSourceType == clamped) return;
+    m_wmSourceType = clamped;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled) requestPreview();
+}
+
+void AppController::setWmMode(int mode)
+{
+    const int clamped = std::clamp(mode, 0, 1);
+    const auto m = static_cast<watermark::WatermarkMode>(clamped);
+    if (m_params.watermark.mode == m) return;
+    m_params.watermark.mode = m;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled) requestPreview();
+}
+
+void AppController::setWmText(const QString &text)
+{
+    if (m_wmText == text) return;
+    m_wmText = text;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_wmSourceType == 0) requestPreview();
+}
+
+void AppController::setWmFontFamily(const QString &family)
+{
+    if (family.isEmpty() || m_wmFontFamily == family) return;
+    m_wmFontFamily = family;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_wmSourceType == 0) requestPreview();
+}
+
+void AppController::setWmFontSize(int size)
+{
+    const int clamped = std::clamp(size, 12, 120);
+    if (m_wmFontSize == clamped) return;
+    m_wmFontSize = clamped;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_wmSourceType == 0) requestPreview();
+}
+
+void AppController::setWmColor(const QColor &color)
+{
+    if (!color.isValid() || m_wmColor == color) return;
+    m_wmColor = color;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_wmSourceType == 0) requestPreview();
+}
+
+void AppController::setWmBold(bool bold)
+{
+    if (m_wmBold == bold) return;
+    m_wmBold = bold;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_wmSourceType == 0) requestPreview();
+}
+
+void AppController::setWmIconScale(double scale)
+{
+    const double clamped = std::clamp(scale, 5.0, 50.0);
+    if (std::fabs(m_params.watermark.targetScale - clamped) < 1e-6) return;
+    m_params.watermark.targetScale = clamped;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_wmSourceType == 1) requestPreview();
+}
+
+void AppController::setWmAngle(double angle)
+{
+    const double clamped = std::clamp(angle, -180.0, 180.0);
+    const double normalized = (std::fabs(clamped) < 1e-6) ? 0.0 : clamped;
+    if (std::fabs(m_params.watermark.angle - normalized) < 1e-6) return;
+    m_params.watermark.angle = normalized;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled) requestPreview();
+}
+
+void AppController::setWmOpacity(double opacity)
+{
+    const double clamped = std::clamp(opacity, 0.0, 100.0);
+    if (std::fabs(m_params.watermark.opacity - clamped) < 1e-6) return;
+    m_params.watermark.opacity = clamped;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled) requestPreview();
+}
+
+void AppController::setWmSpacingX(double spacing)
+{
+    const double clamped = std::clamp(spacing, 0.0, 400.0);
+    if (std::fabs(m_params.watermark.spacingX - clamped) < 1e-6) return;
+    m_params.watermark.spacingX = clamped;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_params.watermark.mode == watermark::WatermarkMode::Tiled) {
+        requestPreview();
+    }
+}
+
+void AppController::setWmSpacingY(double spacing)
+{
+    const double clamped = std::clamp(spacing, 0.0, 400.0);
+    if (std::fabs(m_params.watermark.spacingY - clamped) < 1e-6) return;
+    m_params.watermark.spacingY = clamped;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_params.watermark.mode == watermark::WatermarkMode::Tiled) {
+        requestPreview();
+    }
+}
+
+void AppController::setWmStagger(bool stagger)
+{
+    if (m_params.watermark.stagger == stagger) return;
+    m_params.watermark.stagger = stagger;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_params.watermark.mode == watermark::WatermarkMode::Tiled) {
+        requestPreview();
+    }
+}
+
+void AppController::setWmPosition(double x, double y)
+{
+    const double nx = clamp01(x);
+    const double ny = clamp01(y);
+    if (std::fabs(m_params.watermark.posX - nx) < 1e-6 &&
+        std::fabs(m_params.watermark.posY - ny) < 1e-6) {
+        return;
+    }
+    m_params.watermark.posX = nx;
+    m_params.watermark.posY = ny;
+    emit watermarkChanged();
+    if (m_params.watermark.enabled && m_params.watermark.mode == watermark::WatermarkMode::Single) {
+        requestPreview();
+    }
+}
+
+bool AppController::loadWatermarkIcon(const QString &fileUrl)
+{
+    const QUrl url(fileUrl);
+    const QString path = url.isLocalFile() ? url.toLocalFile() : fileUrl;
+    QImage img(path);
+    if (img.isNull()) {
+        emit errorOccurred(QStringLiteral("无法加载水印图标：") + path);
+        return false;
+    }
+
+    const ImageBuffer buf = toBuffer(img);
+    m_wmIconStamp = std::make_shared<ImageBuffer>(buf);
+    m_wmIconName = QStringLiteral("%1 (%2×%3)")
+                       .arg(QFileInfo(path).fileName())
+                       .arg(buf.width())
+                       .arg(buf.height());
+    m_wmSourceType = 1;
+    m_params.watermark.enabled = true;
+    emit watermarkChanged();
+    requestPreview();
+    return true;
+}
+
+void AppController::useBuiltinWatermarkIcon()
+{
+    const ImageBuffer logo = TextRenderer::createBuiltinLogoStamp(256);
+    m_wmIconStamp = std::make_shared<ImageBuffer>(logo);
+    m_wmIconName = QStringLiteral("内置示例徽标 (256×256)");
+    m_wmSourceType = 1;
+    m_params.watermark.enabled = true;
+    emit watermarkChanged();
+    requestPreview();
+}
+
+void AppController::resetWatermark()
+{
+    m_params.watermark = watermark::WatermarkParams{};
+    m_wmSourceType = 0;
+    m_wmText = QStringLiteral("© DSP Image Processor");
+    if (!m_availableFonts.isEmpty()) m_wmFontFamily = m_availableFonts.first();
+    m_wmFontSize = 34;
+    m_wmColor = QColor(255, 255, 255);
+    m_wmBold = false;
+    m_wmTextCacheKey = TextStampCacheKey{};
+    m_wmTextPreviewStamp.reset();
+    m_wmIconName.clear();
+    m_wmIconStamp.reset();
+    emit watermarkChanged();
+    requestPreview();
+}
+
+void AppController::refreshPreviewStamps()
+{
+    if (!m_previewSource || m_previewSource->empty()) return;
+
+    geometry::GeometryParams effectiveGeo = m_params.geometry;
+    if (m_cropEditMode) {
+        effectiveGeo.cropEnabled = false;
+    }
+    int prevW = 0, prevH = 0;
+    geometry::computeOutputSize(m_previewSource->width(), m_previewSource->height(),
+                                effectiveGeo, prevW, prevH);
+    const int refEdge = std::max(1, std::min(prevW, prevH));
+
+    // 1. 多文本框印章缓存逐层更新（GUI 线程安全栅格化）
+    m_params.textLayers.clear();
+    m_params.textLayers.reserve(m_textLayers.size());
+    for (auto &item : m_textLayers) {
+        watermark::TextOverlayParams tp;
+        tp.enabled = item.visible;
+        tp.posX = item.posX;
+        tp.posY = item.posY;
+        tp.angle = item.angle;
+        tp.opacity = item.opacity;
+
+        if (item.visible && !item.content.trimmed().isEmpty()) {
+            const int actualPx = relativeSizeToPixels(item.fontSize, refEdge);
+            const TextStampCacheKey key{
+                item.content, item.fontFamily, actualPx,
+                item.color.rgba(), item.bold, item.italic, item.shadow
+            };
+            if (!(key == item.cacheKey) || !item.previewStamp) {
+                TextRenderOptions opts;
+                opts.text = item.content;
+                opts.fontFamily = item.fontFamily;
+                opts.pixelSize = actualPx;
+                opts.color = item.color;
+                opts.bold = item.bold;
+                opts.italic = item.italic;
+                opts.shadowEnabled = item.shadow;
+                item.previewStamp = std::make_shared<ImageBuffer>(TextRenderer::rasterizeToBuffer(opts));
+                item.cacheKey = key;
+            }
+            tp.stamp = item.previewStamp;
+        }
+        m_params.textLayers.push_back(std::move(tp));
+    }
+
+    // 2. 可见水印印章缓存更新
+    if (m_params.watermark.enabled) {
+        if (m_wmSourceType == 0) {
+            m_params.watermark.scaleStampToTarget = false;
+            if (!m_wmText.trimmed().isEmpty()) {
+                const int actualPx = relativeSizeToPixels(m_wmFontSize, refEdge);
+                const TextStampCacheKey key{
+                    m_wmText, m_wmFontFamily, actualPx,
+                    m_wmColor.rgba(), m_wmBold, false, false
+                };
+                if (!(key == m_wmTextCacheKey) || !m_wmTextPreviewStamp) {
+                    TextRenderOptions opts;
+                    opts.text = m_wmText;
+                    opts.fontFamily = m_wmFontFamily;
+                    opts.pixelSize = actualPx;
+                    opts.color = m_wmColor;
+                    opts.bold = m_wmBold;
+                    opts.italic = false;
+                    opts.shadowEnabled = false;
+                    m_wmTextPreviewStamp = std::make_shared<ImageBuffer>(TextRenderer::rasterizeToBuffer(opts));
+                    m_wmTextCacheKey = key;
+                }
+                m_params.watermark.stamp = m_wmTextPreviewStamp;
+            } else {
+                m_params.watermark.stamp.reset();
+            }
+        } else {
+            m_params.watermark.scaleStampToTarget = true;
+            m_params.watermark.stamp = m_wmIconStamp;
+        }
+    } else {
+        m_params.watermark.stamp.reset();
+    }
+
+    updateOverlayBounds(prevW, prevH);
+}
+
+void AppController::updateOverlayBounds(int canvasW, int canvasH)
+{
+    bool textBoundsChanged = false;
+    double newWmW = 0.0, newWmH = 0.0;
+
+    auto calcRotatedNormBox = [canvasW, canvasH](double sw, double sh, double angleDeg,
+                                                 double &outNormW, double &outNormH) {
+        const double rad = angleDeg * (kPi / 180.0);
+        const double c = std::fabs(std::cos(rad));
+        const double s = std::fabs(std::sin(rad));
+        const double rotW = sw * c + sh * s;
+        const double rotH = sw * s + sh * c;
+        outNormW = std::clamp(rotW / static_cast<double>(canvasW), 0.0, 1.0);
+        outNormH = std::clamp(rotH / static_cast<double>(canvasH), 0.0, 1.0);
+    };
+
+    if (canvasW > 0 && canvasH > 0) {
+        for (std::size_t i = 0; i < m_textLayers.size(); ++i) {
+            double nw = 0.0, nh = 0.0;
+            if (i < m_params.textLayers.size() && m_params.textLayers[i].isActive()) {
+                calcRotatedNormBox(static_cast<double>(m_params.textLayers[i].stamp->width()),
+                                   static_cast<double>(m_params.textLayers[i].stamp->height()),
+                                   m_params.textLayers[i].angle, nw, nh);
+            }
+            if (std::fabs(m_textLayers[i].boxNormW - nw) > 1e-4 ||
+                std::fabs(m_textLayers[i].boxNormH - nh) > 1e-4) {
+                m_textLayers[i].boxNormW = nw;
+                m_textLayers[i].boxNormH = nh;
+                textBoundsChanged = true;
+            }
+        }
+
+        if (m_params.watermark.isActive()) {
+            double sw = static_cast<double>(m_params.watermark.stamp->width());
+            double sh = static_cast<double>(m_params.watermark.stamp->height());
+            if (m_params.watermark.scaleStampToTarget && sw > 0.0 && sh > 0.0) {
+                const double refEdge = static_cast<double>(std::min(canvasW, canvasH));
+                const double targetLong = std::max(8.0, refEdge * std::clamp(m_params.watermark.targetScale, 5.0, 60.0) / 100.0);
+                const double ratio = targetLong / std::max(sw, sh);
+                sw *= ratio;
+                sh *= ratio;
+            }
+            calcRotatedNormBox(sw, sh, m_params.watermark.angle, newWmW, newWmH);
+        }
+    }
+
+    if (textBoundsChanged) {
+        notifyTextOverlayUpdated();
+    }
+
+    if (std::fabs(m_wmBoxNormW - newWmW) > 1e-4 ||
+        std::fabs(m_wmBoxNormH - newWmH) > 1e-4) {
+        m_wmBoxNormW = newWmW;
+        m_wmBoxNormH = newWmH;
+        emit overlayBoundsChanged();
+    }
+}
+
 bool AppController::loadImage(const QString &fileUrl)
 {
     const QUrl url(fileUrl);
@@ -379,11 +1068,25 @@ bool AppController::loadImage(const QString &fileUrl)
 
     m_params.geometry = geometry::GeometryParams{};
     m_params.detail = filter::DetailParams{};
+    m_params.textLayers.clear();
+    m_params.watermark = watermark::WatermarkParams{};
+    m_textLayers.clear();
+    m_selectedTextIndex = -1;
+    m_nextTextLayerId = 1;
+    m_wmTextCacheKey = TextStampCacheKey{};
+    m_wmTextPreviewStamp.reset();
+    m_wmIconStamp.reset();
+    m_wmIconName.clear();
+    m_wmSourceType = 0;
     m_cropEditMode = false;
     emit geometryChanged();
     emit cropChanged();
     emit cropEditModeChanged();
     emit detailChanged();
+    emit textLayerListChanged();
+    emit selectedTextChanged();
+    notifyTextOverlayUpdated();
+    emit watermarkChanged();
     m_imageWidth = fullBuf.width();
     m_imageHeight = fullBuf.height();
     emit imageSizeChanged();
@@ -399,7 +1102,63 @@ bool AppController::saveImage(const QString &fileUrl)
     }
     const QUrl url(fileUrl);
     const QString path = url.isLocalFile() ? url.toLocalFile() : fileUrl;
-    m_pipeline.setParams(m_params);
+
+    // 导出前按全分辨率输出尺寸重新栅格化文字，确保与预览比例一致且边缘锐利
+    AdjustParams exportParams = m_params;
+    int fullW = 0, fullH = 0;
+    geometry::computeOutputSize(m_pipeline.source().width(), m_pipeline.source().height(),
+                                exportParams.geometry, fullW, fullH);
+    const int fullRef = std::max(1, std::min(fullW, fullH));
+
+    exportParams.textLayers.clear();
+    exportParams.textLayers.reserve(m_textLayers.size());
+    for (const auto &item : m_textLayers) {
+        watermark::TextOverlayParams tp;
+        tp.enabled = item.visible;
+        tp.posX = item.posX;
+        tp.posY = item.posY;
+        tp.angle = item.angle;
+        tp.opacity = item.opacity;
+        if (item.visible && !item.content.trimmed().isEmpty()) {
+            TextRenderOptions opts;
+            opts.text = item.content;
+            opts.fontFamily = item.fontFamily;
+            opts.pixelSize = relativeSizeToPixels(item.fontSize, fullRef);
+            opts.color = item.color;
+            opts.bold = item.bold;
+            opts.italic = item.italic;
+            opts.shadowEnabled = item.shadow;
+            tp.stamp = std::make_shared<ImageBuffer>(TextRenderer::rasterizeToBuffer(opts));
+        }
+        exportParams.textLayers.push_back(std::move(tp));
+    }
+
+    if (exportParams.watermark.enabled) {
+        if (m_wmSourceType == 0) {
+            exportParams.watermark.scaleStampToTarget = false;
+            if (!m_wmText.trimmed().isEmpty()) {
+                TextRenderOptions opts;
+                opts.text = m_wmText;
+                opts.fontFamily = m_wmFontFamily;
+                opts.pixelSize = relativeSizeToPixels(m_wmFontSize, fullRef);
+                opts.color = m_wmColor;
+                opts.bold = m_wmBold;
+                opts.italic = false;
+                opts.shadowEnabled = false;
+                exportParams.watermark.stamp =
+                    std::make_shared<ImageBuffer>(TextRenderer::rasterizeToBuffer(opts));
+            } else {
+                exportParams.watermark.stamp.reset();
+            }
+        } else {
+            exportParams.watermark.scaleStampToTarget = true;
+            exportParams.watermark.stamp = m_wmIconStamp;
+        }
+    } else {
+        exportParams.watermark.stamp.reset();
+    }
+
+    m_pipeline.setParams(exportParams);
     const ImageBuffer out = m_pipeline.apply();
     const QImage img = ImageProvider::toQImage(out);
     if (img.isNull() || !img.save(path)) {
@@ -433,6 +1192,9 @@ void AppController::dispatchPreviewRender()
         m_busy = true;
         emit busyChanged();
     }
+
+    // 在 GUI 线程更新预览印章缓存与叠加层包围盒，避免工作线程调用 QFont
+    refreshPreviewStamps();
 
     // 处于裁剪框编辑模式时，预览保留完整旋转后画布以便交互式拖动裁剪框
     AdjustParams previewParams = m_params;

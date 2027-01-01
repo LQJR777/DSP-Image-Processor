@@ -1,13 +1,17 @@
 #pragma once
 
+#include <QColor>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
+#include <QVariantMap>
 
 #include "core/Pipeline.h"
 
 #include <atomic>
 #include <memory>
+#include <vector>
 
 namespace dsp {
 
@@ -53,6 +57,49 @@ class AppController : public QObject {
     Q_PROPERTY(int usmThreshold READ usmThreshold WRITE setUsmThreshold NOTIFY detailChanged)
     Q_PROPERTY(int detailBorderMode READ detailBorderMode WRITE setDetailBorderMode NOTIFY detailChanged)
     Q_PROPERTY(bool detailActive READ detailActive NOTIFY detailChanged)
+
+    // 可用字体列表
+    Q_PROPERTY(QStringList availableFonts READ availableFonts CONSTANT)
+
+    // 文字工具参数（支持多文本框独立编辑）
+    Q_PROPERTY(int textLayerCount READ textLayerCount NOTIFY textLayerListChanged)
+    Q_PROPERTY(int selectedTextIndex READ selectedTextIndex WRITE setSelectedTextIndex NOTIFY selectedTextChanged)
+    Q_PROPERTY(bool hasSelectedText READ hasSelectedText NOTIFY selectedTextChanged)
+    Q_PROPERTY(int textRevision READ textRevision NOTIFY textOverlayChanged)
+    Q_PROPERTY(bool textVisible READ textVisible WRITE setTextVisible NOTIFY textOverlayChanged)
+    Q_PROPERTY(QString textContent READ textContent WRITE setTextContent NOTIFY textOverlayChanged)
+    Q_PROPERTY(QString textFontFamily READ textFontFamily WRITE setTextFontFamily NOTIFY textOverlayChanged)
+    Q_PROPERTY(int textFontSize READ textFontSize WRITE setTextFontSize NOTIFY textOverlayChanged)
+    Q_PROPERTY(QColor textColor READ textColor WRITE setTextColor NOTIFY textOverlayChanged)
+    Q_PROPERTY(bool textBold READ textBold WRITE setTextBold NOTIFY textOverlayChanged)
+    Q_PROPERTY(bool textItalic READ textItalic WRITE setTextItalic NOTIFY textOverlayChanged)
+    Q_PROPERTY(bool textShadow READ textShadow WRITE setTextShadow NOTIFY textOverlayChanged)
+    Q_PROPERTY(double textPosX READ textPosX NOTIFY textOverlayChanged)
+    Q_PROPERTY(double textPosY READ textPosY NOTIFY textOverlayChanged)
+    Q_PROPERTY(double textAngle READ textAngle WRITE setTextAngle NOTIFY textOverlayChanged)
+    Q_PROPERTY(double textOpacity READ textOpacity WRITE setTextOpacity NOTIFY textOverlayChanged)
+
+    // 可见水印参数
+    Q_PROPERTY(bool wmEnabled READ wmEnabled WRITE setWmEnabled NOTIFY watermarkChanged)
+    Q_PROPERTY(int wmSourceType READ wmSourceType WRITE setWmSourceType NOTIFY watermarkChanged)
+    Q_PROPERTY(int wmMode READ wmMode WRITE setWmMode NOTIFY watermarkChanged)
+    Q_PROPERTY(QString wmText READ wmText WRITE setWmText NOTIFY watermarkChanged)
+    Q_PROPERTY(QString wmFontFamily READ wmFontFamily WRITE setWmFontFamily NOTIFY watermarkChanged)
+    Q_PROPERTY(int wmFontSize READ wmFontSize WRITE setWmFontSize NOTIFY watermarkChanged)
+    Q_PROPERTY(QColor wmColor READ wmColor WRITE setWmColor NOTIFY watermarkChanged)
+    Q_PROPERTY(bool wmBold READ wmBold WRITE setWmBold NOTIFY watermarkChanged)
+    Q_PROPERTY(QString wmIconName READ wmIconName NOTIFY watermarkChanged)
+    Q_PROPERTY(bool wmHasIcon READ wmHasIcon NOTIFY watermarkChanged)
+    Q_PROPERTY(double wmIconScale READ wmIconScale WRITE setWmIconScale NOTIFY watermarkChanged)
+    Q_PROPERTY(double wmPosX READ wmPosX NOTIFY watermarkChanged)
+    Q_PROPERTY(double wmPosY READ wmPosY NOTIFY watermarkChanged)
+    Q_PROPERTY(double wmAngle READ wmAngle WRITE setWmAngle NOTIFY watermarkChanged)
+    Q_PROPERTY(double wmOpacity READ wmOpacity WRITE setWmOpacity NOTIFY watermarkChanged)
+    Q_PROPERTY(double wmSpacingX READ wmSpacingX WRITE setWmSpacingX NOTIFY watermarkChanged)
+    Q_PROPERTY(double wmSpacingY READ wmSpacingY WRITE setWmSpacingY NOTIFY watermarkChanged)
+    Q_PROPERTY(bool wmStagger READ wmStagger WRITE setWmStagger NOTIFY watermarkChanged)
+    Q_PROPERTY(double wmBoxNormW READ wmBoxNormW NOTIFY overlayBoundsChanged)
+    Q_PROPERTY(double wmBoxNormH READ wmBoxNormH NOTIFY overlayBoundsChanged)
 
 public:
     explicit AppController(QObject *parent = nullptr);
@@ -112,6 +159,79 @@ public:
     void setUsmThreshold(int threshold);
     void setDetailBorderMode(int mode);
 
+    QStringList availableFonts() const noexcept { return m_availableFonts; }
+
+    // 文字工具多图层读写接口
+    int textLayerCount() const noexcept { return static_cast<int>(m_textLayers.size()); }
+    int selectedTextIndex() const noexcept { return m_selectedTextIndex; }
+    bool hasSelectedText() const noexcept
+    {
+        return m_selectedTextIndex >= 0 && m_selectedTextIndex < static_cast<int>(m_textLayers.size());
+    }
+    int textRevision() const noexcept { return m_textRevision; }
+
+    bool textVisible() const noexcept;
+    QString textContent() const;
+    QString textFontFamily() const;
+    int textFontSize() const noexcept;
+    QColor textColor() const noexcept;
+    bool textBold() const noexcept;
+    bool textItalic() const noexcept;
+    bool textShadow() const noexcept;
+    double textPosX() const noexcept;
+    double textPosY() const noexcept;
+    double textAngle() const noexcept;
+    double textOpacity() const noexcept;
+
+    void setSelectedTextIndex(int index);
+    void setTextVisible(bool visible);
+    void setTextContent(const QString &content);
+    void setTextFontFamily(const QString &family);
+    void setTextFontSize(int size);
+    void setTextColor(const QColor &color);
+    void setTextBold(bool bold);
+    void setTextItalic(bool italic);
+    void setTextShadow(bool shadow);
+    void setTextAngle(double angle);
+    void setTextOpacity(double opacity);
+
+    // 可见水印读写接口
+    bool wmEnabled() const noexcept { return m_params.watermark.enabled; }
+    int wmSourceType() const noexcept { return m_wmSourceType; }
+    int wmMode() const noexcept { return static_cast<int>(m_params.watermark.mode); }
+    QString wmText() const noexcept { return m_wmText; }
+    QString wmFontFamily() const noexcept { return m_wmFontFamily; }
+    int wmFontSize() const noexcept { return m_wmFontSize; }
+    QColor wmColor() const noexcept { return m_wmColor; }
+    bool wmBold() const noexcept { return m_wmBold; }
+    QString wmIconName() const noexcept { return m_wmIconName; }
+    bool wmHasIcon() const noexcept { return m_wmIconStamp && !m_wmIconStamp->empty(); }
+    double wmIconScale() const noexcept { return m_params.watermark.targetScale; }
+    double wmPosX() const noexcept { return m_params.watermark.posX; }
+    double wmPosY() const noexcept { return m_params.watermark.posY; }
+    double wmAngle() const noexcept { return m_params.watermark.angle; }
+    double wmOpacity() const noexcept { return m_params.watermark.opacity; }
+    double wmSpacingX() const noexcept { return m_params.watermark.spacingX; }
+    double wmSpacingY() const noexcept { return m_params.watermark.spacingY; }
+    bool wmStagger() const noexcept { return m_params.watermark.stagger; }
+    double wmBoxNormW() const noexcept { return m_wmBoxNormW; }
+    double wmBoxNormH() const noexcept { return m_wmBoxNormH; }
+
+    void setWmEnabled(bool enabled);
+    void setWmSourceType(int sourceType);
+    void setWmMode(int mode);
+    void setWmText(const QString &text);
+    void setWmFontFamily(const QString &family);
+    void setWmFontSize(int size);
+    void setWmColor(const QColor &color);
+    void setWmBold(bool bold);
+    void setWmIconScale(double scale);
+    void setWmAngle(double angle);
+    void setWmOpacity(double opacity);
+    void setWmSpacingX(double spacing);
+    void setWmSpacingY(double spacing);
+    void setWmStagger(bool stagger);
+
     Q_INVOKABLE bool loadImage(const QString &fileUrl);
     Q_INVOKABLE bool saveImage(const QString &fileUrl);
 
@@ -129,6 +249,20 @@ public:
     // 空间域细节处理交互接口
     Q_INVOKABLE void resetDetail();
 
+    // 文字工具与可见水印交互接口
+    Q_INVOKABLE void addTextLayer();
+    Q_INVOKABLE void removeTextLayer(int index);
+    Q_INVOKABLE void setTextLayerVisible(int index, bool visible);
+    Q_INVOKABLE void setTextLayerPosition(int index, double x, double y);
+    Q_INVOKABLE void setTextPosition(double x, double y);
+    Q_INVOKABLE QVariantMap textLayerInfo(int index) const;
+    Q_INVOKABLE void clearTextLayers();
+    Q_INVOKABLE void resetTextOverlay();
+    Q_INVOKABLE bool loadWatermarkIcon(const QString &fileUrl);
+    Q_INVOKABLE void useBuiltinWatermarkIcon();
+    Q_INVOKABLE void setWmPosition(double x, double y);
+    Q_INVOKABLE void resetWatermark();
+
     void requestPreview();
 
 signals:
@@ -142,12 +276,59 @@ signals:
     void cropChanged();
     void cropEditModeChanged();
     void detailChanged();
+    void textLayerListChanged();
+    void selectedTextChanged();
+    void textOverlayChanged();
+    void watermarkChanged();
+    void overlayBoundsChanged();
     void errorOccurred(const QString &message);
 
 private:
+    struct TextStampCacheKey {
+        QString text;
+        QString fontFamily;
+        int pixelSize = 0;
+        QRgb colorRgba = 0;
+        bool bold = false;
+        bool italic = false;
+        bool shadow = false;
+
+        bool operator==(const TextStampCacheKey &o) const noexcept
+        {
+            return pixelSize == o.pixelSize && colorRgba == o.colorRgba &&
+                   bold == o.bold && italic == o.italic && shadow == o.shadow &&
+                   text == o.text && fontFamily == o.fontFamily;
+        }
+    };
+
+    struct TextLayerItem {
+        int id = 0;
+        bool visible = true;
+        QString content;
+        QString fontFamily;
+        int fontSize = 56;
+        QColor color = QColor(255, 255, 255);
+        bool bold = false;
+        bool italic = false;
+        bool shadow = true;
+        double posX = 0.5;
+        double posY = 0.5;
+        double angle = 0.0;
+        double opacity = 100.0;
+
+        TextStampCacheKey cacheKey;
+        std::shared_ptr<const ImageBuffer> previewStamp;
+        double boxNormW = 0.0;
+        double boxNormH = 0.0;
+    };
+
+    void initAvailableFonts();
     void bumpPreviewUrl();
     void dispatchPreviewRender();
     void updateReportedImageSize();
+    void refreshPreviewStamps();
+    void updateOverlayBounds(int canvasW, int canvasH);
+    void notifyTextOverlayUpdated();
 
     dsp::Pipeline m_pipeline;                           // 全分辨率管线（用于无损导出）
     std::shared_ptr<const ImageBuffer> m_previewSource; // 降采样预览缓冲（用于 60fps 实时交互）
@@ -162,6 +343,27 @@ private:
     bool m_renderInFlight = false; // 单飞调度：防止高频拖动挤爆线程池
     bool m_renderPending = false;  // 合并期间到达的新参数，当前帧结束后立即渲染最新帧
     std::uint64_t m_sourceGeneration = 0; // 切换新图像时递增，丢弃旧图异步回调
+
+    // 字体与多文本框状态（UI 元数据；实际位图在 GUI 线程按目标分辨率缓存生成）
+    QStringList m_availableFonts;
+    std::vector<TextLayerItem> m_textLayers;
+    int m_selectedTextIndex = -1;
+    int m_nextTextLayerId = 1;
+    int m_textRevision = 0;
+
+    // 可见水印状态
+    int m_wmSourceType = 0; // 0=文字水印, 1=图标水印
+    QString m_wmText = QStringLiteral("© DSP Image Processor");
+    QString m_wmFontFamily;
+    int m_wmFontSize = 34;
+    QColor m_wmColor = QColor(255, 255, 255);
+    bool m_wmBold = false;
+    TextStampCacheKey m_wmTextCacheKey;
+    std::shared_ptr<const ImageBuffer> m_wmTextPreviewStamp;
+    QString m_wmIconName;
+    std::shared_ptr<const ImageBuffer> m_wmIconStamp;
+    double m_wmBoxNormW = 0.0;
+    double m_wmBoxNormH = 0.0;
 };
 
 } // namespace dsp

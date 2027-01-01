@@ -80,6 +80,8 @@ qt_add_qml_module(DSImageProcessor
         qml/panels/CropPanel.qml
         qml/panels/CropOverlay.qml
         qml/panels/DetailPanel.qml
+        qml/panels/WatermarkPanel.qml
+        qml/panels/TextWatermarkOverlay.qml
         qml/panels/HistogramPanel.qml
         qml/panels/CurvesPanel.qml
         qml/panels/BeautyPanel.qml

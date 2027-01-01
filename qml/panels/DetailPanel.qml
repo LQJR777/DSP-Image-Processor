@@ -70,7 +70,8 @@ ColumnLayout {
             delegate: Button {
                 Layout.fillWidth: true
                 implicitHeight: 34
-                padding: 4
+                topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+                topPadding: 0; bottomPadding: 0; leftPadding: 4; rightPadding: 4
                 text: modelData.name
                 enabled: appController.hasImage
                 highlighted: appController.smoothMethod === modelData.value
@@ -199,7 +200,8 @@ ColumnLayout {
             delegate: Button {
                 Layout.fillWidth: true
                 implicitHeight: 34
-                padding: 4
+                topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+                topPadding: 0; bottomPadding: 0; leftPadding: 4; rightPadding: 4
                 text: modelData.name
                 enabled: appController.hasImage
                 highlighted: appController.sharpenMethod === modelData.value
@@ -332,7 +334,8 @@ ColumnLayout {
             delegate: Button {
                 Layout.fillWidth: true
                 implicitHeight: 32
-                padding: 4
+                topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+                topPadding: 0; bottomPadding: 0; leftPadding: 4; rightPadding: 4
                 text: modelData.name
                 enabled: appController.hasImage
                 highlighted: appController.detailBorderMode === modelData.value

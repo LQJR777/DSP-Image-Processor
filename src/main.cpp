@@ -9,6 +9,10 @@
 
 int main(int argc, char *argv[])
 {
+    qputenv("QT_QUICK_CONTROLS_MATERIAL_THEME", "Dark");
+    qputenv("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "#1e88e5");
+    qputenv("QT_QUICK_CONTROLS_MATERIAL_PRIMARY", "#263238");
+
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle(QStringLiteral("Material"));
 

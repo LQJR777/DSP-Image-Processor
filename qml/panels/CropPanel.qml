@@ -157,8 +157,9 @@ ColumnLayout {
         Button {
             text: root.fineAngleMode ? qsTr("精调 ±15°") : qsTr("全周 ±180°")
             flat: true
-            implicitHeight: 26
-            padding: 4
+            implicitHeight: 28
+            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+            topPadding: 0; bottomPadding: 0; leftPadding: 6; rightPadding: 6
             enabled: appController.hasImage
             onClicked: {
                 root.fineAngleMode = !root.fineAngleMode
@@ -170,8 +171,9 @@ ColumnLayout {
         Button {
             text: qsTr("归零")
             flat: true
-            implicitHeight: 26
-            padding: 4
+            implicitHeight: 28
+            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+            topPadding: 0; bottomPadding: 0; leftPadding: 6; rightPadding: 6
             enabled: appController.hasImage && Math.abs(appController.freeAngle) > 1e-4
             onClicked: {
                 root.fineCenter = 0.0
@@ -214,7 +216,8 @@ ColumnLayout {
             text: "-1°"
             implicitWidth: 40
             implicitHeight: 30
-            padding: 2
+            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+            topPadding: 0; bottomPadding: 0; leftPadding: 4; rightPadding: 4
             autoRepeat: true
             autoRepeatDelay: 260
             autoRepeatInterval: 45
@@ -225,7 +228,8 @@ ColumnLayout {
             text: "-0.1°"
             implicitWidth: 46
             implicitHeight: 30
-            padding: 2
+            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+            topPadding: 0; bottomPadding: 0; leftPadding: 4; rightPadding: 4
             autoRepeat: true
             autoRepeatDelay: 260
             autoRepeatInterval: 45
@@ -275,7 +279,8 @@ ColumnLayout {
             text: "+0.1°"
             implicitWidth: 46
             implicitHeight: 30
-            padding: 2
+            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+            topPadding: 0; bottomPadding: 0; leftPadding: 4; rightPadding: 4
             autoRepeat: true
             autoRepeatDelay: 260
             autoRepeatInterval: 45
@@ -286,7 +291,8 @@ ColumnLayout {
             text: "+1°"
             implicitWidth: 40
             implicitHeight: 30
-            padding: 2
+            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+            topPadding: 0; bottomPadding: 0; leftPadding: 4; rightPadding: 4
             autoRepeat: true
             autoRepeatDelay: 260
             autoRepeatInterval: 45
@@ -345,7 +351,8 @@ ColumnLayout {
             delegate: Button {
                 Layout.fillWidth: true
                 implicitHeight: 34
-                padding: 4
+                topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+                topPadding: 0; bottomPadding: 0; leftPadding: 4; rightPadding: 4
                 text: modelData.name
                 enabled: appController.hasImage
                 highlighted: root.selectedRatioIndex === index
