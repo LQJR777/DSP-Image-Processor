@@ -245,6 +245,16 @@ ApplicationWindow {
                 activeSubTab: watermarkPanel.activeSubTab
             }
 
+            // 人脸检测区域可视化与微调叠加层
+            FaceBeautyOverlay {
+                visible: appController.hasImage && root.activeTool === 5 &&
+                         appController.showFaceBoxes && preview.implicitWidth > 0
+                x: canvasArea.displayX
+                y: canvasArea.displayY
+                width: canvasArea.displayW
+                height: canvasArea.displayH
+            }
+
             // 底部视图缩放控制栏
             Rectangle {
                 visible: appController.hasImage

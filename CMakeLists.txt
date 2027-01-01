@@ -87,7 +87,14 @@ qt_add_qml_module(DSImageProcessor
         qml/panels/HistogramPanel.qml
         qml/panels/CurvesPanel.qml
         qml/panels/BeautyPanel.qml
+        qml/panels/FaceBeautyOverlay.qml
         qml/panels/DehazePanel.qml
+)
+
+qt_add_resources(DSImageProcessor "dsp_assets"
+    PREFIX "/"
+    FILES
+        assets/haarcascade_frontalface_alt2.xml
 )
 
 target_link_libraries(DSImageProcessor

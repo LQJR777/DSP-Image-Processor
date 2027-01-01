@@ -1,6 +1,7 @@
 #include "bridge/AppController.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFutureWatcher>
@@ -49,6 +50,24 @@ AppController::AppController(QObject *parent)
     : QObject(parent)
 {
     initAvailableFonts();
+
+    // 自动加载内嵌的轻量级 Viola-Jones Haar 级联权重（纯 C++ 核心自行解析与推理）
+    if (!beauty::isHaarCascadeLoaded()) {
+        QFile resFile(QStringLiteral(":/assets/haarcascade_frontalface_alt2.xml"));
+        if (resFile.open(QIODevice::ReadOnly)) {
+            const QByteArray data = resFile.readAll();
+            beauty::loadHaarCascadeFromMemory(data.constData(), static_cast<std::size_t>(data.size()));
+        } else {
+            beauty::loadHaarCascade("assets/haarcascade_frontalface_alt2.xml");
+        }
+    }
+
+    // 局部美颜默认参数（首次开启时自动执行异步检测，拖动滑块时复用缓存人脸框）
+    m_params.beauty.skinSmooth = 45.0;
+    m_params.beauty.whitening = 20.0;
+    m_params.beauty.rosy = 15.0;
+    m_params.beauty.useSkinMask = true;
+    m_params.beauty.autoDetectIfEmpty = false;
 }
 
 void AppController::initAvailableFonts()
@@ -142,6 +161,7 @@ void AppController::setFreeAngle(double angleDegrees)
     const double normalized = (std::fabs(clamped) < 1e-6) ? 0.0 : clamped;
     if (std::fabs(m_params.geometry.freeAngle - normalized) < 1e-6) return;
     m_params.geometry.freeAngle = normalized;
+    markFacesDirty();
     emit geometryChanged();
     updateReportedImageSize();
     requestPreview();
@@ -151,6 +171,7 @@ void AppController::setExpandCanvas(bool expand)
 {
     if (m_params.geometry.expandCanvas == expand) return;
     m_params.geometry.expandCanvas = expand;
+    markFacesDirty();
     emit geometryChanged();
     updateReportedImageSize();
     requestPreview();
@@ -160,6 +181,7 @@ void AppController::setAutoCropAfterRotate(bool autoCrop)
 {
     if (m_params.geometry.autoCropAfterRotate == autoCrop) return;
     m_params.geometry.autoCropAfterRotate = autoCrop;
+    markFacesDirty();
     emit geometryChanged();
     updateReportedImageSize();
     requestPreview();
@@ -190,6 +212,7 @@ void AppController::rotateLeft90()
 
     emit geometryChanged();
     emit cropChanged();
+    markFacesDirty();
     updateReportedImageSize();
     requestPreview();
 }
@@ -210,6 +233,7 @@ void AppController::rotateRight90()
 
     emit geometryChanged();
     emit cropChanged();
+    markFacesDirty();
     updateReportedImageSize();
     requestPreview();
 }
@@ -219,6 +243,7 @@ void AppController::toggleFlipHorizontal()
     if (!hasImage()) return;
     m_params.geometry.flipHorizontal = !m_params.geometry.flipHorizontal;
     m_params.geometry.crop.x = clamp01(1.0 - m_params.geometry.crop.x - m_params.geometry.crop.width);
+    markFacesDirty();
     emit geometryChanged();
     emit cropChanged();
     requestPreview();
@@ -229,6 +254,7 @@ void AppController::toggleFlipVertical()
     if (!hasImage()) return;
     m_params.geometry.flipVertical = !m_params.geometry.flipVertical;
     m_params.geometry.crop.y = clamp01(1.0 - m_params.geometry.crop.y - m_params.geometry.crop.height);
+    markFacesDirty();
     emit geometryChanged();
     emit cropChanged();
     requestPreview();
@@ -287,6 +313,7 @@ void AppController::applyCrop()
     if (!hasImage()) return;
     m_params.geometry.cropEnabled = !m_params.geometry.crop.isFull();
     m_cropEditMode = false;
+    markFacesDirty();
     emit cropChanged();
     emit cropEditModeChanged();
     updateReportedImageSize();
@@ -297,6 +324,7 @@ void AppController::clearCrop()
 {
     m_params.geometry.crop = geometry::NormalizedRect{0.0, 0.0, 1.0, 1.0};
     m_params.geometry.cropEnabled = false;
+    markFacesDirty();
     emit cropChanged();
     updateReportedImageSize();
     requestPreview();
@@ -306,6 +334,7 @@ void AppController::resetGeometry()
 {
     m_params.geometry = geometry::GeometryParams{};
     m_cropEditMode = false;
+    markFacesDirty();
     emit geometryChanged();
     emit cropChanged();
     emit cropEditModeChanged();
@@ -906,6 +935,219 @@ void AppController::resetWatermark()
     requestPreview();
 }
 
+// ============================================================================
+// 人脸检测与局部美颜参数与异步控制接口
+// ============================================================================
+
+void AppController::markFacesDirty()
+{
+    m_facesCacheDirty = true;
+    if (!m_params.beauty.faces.empty()) {
+        m_faceDetectStatus = QStringLiteral("构图已变更，建议重新检测人脸（当前 %1 个区域）")
+                                 .arg(m_params.beauty.faces.size());
+        ++m_faceBoxesRevision;
+        emit facesChanged();
+    }
+}
+
+void AppController::updateFaceStatusText()
+{
+    if (m_faceDetecting) {
+        m_faceDetectStatus = QStringLiteral("正在后台检测人脸区域...");
+    } else if (m_params.beauty.faces.empty()) {
+        m_faceDetectStatus = m_facesCacheDirty
+                                 ? QStringLiteral("尚未检测人脸")
+                                 : QStringLiteral("未检测到人脸（可手动添加人脸区）");
+    } else {
+        m_faceDetectStatus = QStringLiteral("已锁定 %1 个人脸区域（背景零改动）")
+                                 .arg(m_params.beauty.faces.size());
+    }
+}
+
+void AppController::setBeautyEnabled(bool enabled)
+{
+    if (m_params.beauty.enabled == enabled) return;
+    m_params.beauty.enabled = enabled;
+    emit beautyChanged();
+
+    if (enabled && hasImage() && m_facesCacheDirty && m_params.beauty.faces.empty()) {
+        detectFacesNow();
+    } else {
+        requestPreview();
+    }
+}
+
+void AppController::setBeautySmooth(double smooth)
+{
+    const double clamped = std::clamp(smooth, 0.0, 100.0);
+    if (std::fabs(m_params.beauty.skinSmooth - clamped) < 1e-6) return;
+    m_params.beauty.skinSmooth = clamped;
+    emit beautyChanged();
+    if (m_params.beauty.enabled) requestPreview();
+}
+
+void AppController::setBeautyWhitening(double whitening)
+{
+    const double clamped = std::clamp(whitening, 0.0, 100.0);
+    if (std::fabs(m_params.beauty.whitening - clamped) < 1e-6) return;
+    m_params.beauty.whitening = clamped;
+    emit beautyChanged();
+    if (m_params.beauty.enabled) requestPreview();
+}
+
+void AppController::setBeautyRosy(double rosy)
+{
+    const double clamped = std::clamp(rosy, 0.0, 100.0);
+    if (std::fabs(m_params.beauty.rosy - clamped) < 1e-6) return;
+    m_params.beauty.rosy = clamped;
+    emit beautyChanged();
+    if (m_params.beauty.enabled) requestPreview();
+}
+
+void AppController::setBeautyUseSkinMask(bool useSkinMask)
+{
+    if (m_params.beauty.useSkinMask == useSkinMask) return;
+    m_params.beauty.useSkinMask = useSkinMask;
+    emit beautyChanged();
+    if (m_params.beauty.enabled) requestPreview();
+}
+
+void AppController::setShowFaceBoxes(bool show)
+{
+    if (m_showFaceBoxes == show) return;
+    m_showFaceBoxes = show;
+    emit beautyChanged();
+}
+
+void AppController::detectFacesNow()
+{
+    if (!m_previewSource || m_previewSource->empty()) return;
+
+    const auto previewSrc = m_previewSource;
+    const geometry::GeometryParams geo = m_params.geometry;
+    const std::uint64_t generation = m_sourceGeneration;
+    const std::uint64_t serial = ++m_faceDetectSerial;
+
+    m_faceDetecting = true;
+    updateFaceStatusText();
+    emit facesChanged();
+
+    auto *watcher = new QFutureWatcher<std::vector<beauty::FaceRect>>(this);
+    connect(watcher, &QFutureWatcher<std::vector<beauty::FaceRect>>::finished, this,
+            [this, watcher, generation, serial]() {
+                const auto detected = watcher->result();
+                watcher->deleteLater();
+
+                if (generation != m_sourceGeneration || serial != m_faceDetectSerial) {
+                    return;
+                }
+
+                m_faceDetecting = false;
+                m_facesCacheDirty = false;
+                m_params.beauty.faces = detected;
+                updateFaceStatusText();
+                ++m_faceBoxesRevision;
+                emit faceListChanged();
+                emit facesChanged();
+                if (m_params.beauty.enabled) {
+                    requestPreview();
+                }
+            });
+
+    watcher->setFuture(QtConcurrent::run([previewSrc, geo]() {
+        const ImageBuffer aligned = geometry::applyGeometry(*previewSrc, geo);
+        return beauty::detectFaces(aligned);
+    }));
+}
+
+void AppController::addManualFaceRegion()
+{
+    if (!hasImage()) return;
+
+    const double offset = static_cast<double>(m_params.beauty.faces.size() % 4) * 0.04;
+    beauty::FaceRect fr;
+    fr.width = 0.30;
+    fr.height = 0.38;
+    fr.x = std::clamp(0.35 + offset, 0.0, 1.0 - fr.width);
+    fr.y = std::clamp(0.26 + offset, 0.0, 1.0 - fr.height);
+    fr.confidence = 0.0; // 0 表示手动添加区域
+
+    m_params.beauty.faces.push_back(fr);
+    m_facesCacheDirty = false;
+    updateFaceStatusText();
+    ++m_faceBoxesRevision;
+    emit faceListChanged();
+    emit facesChanged();
+    if (m_params.beauty.enabled) requestPreview();
+}
+
+void AppController::updateFaceRect(int index, double x, double y, double w, double h)
+{
+    if (index < 0 || index >= static_cast<int>(m_params.beauty.faces.size())) return;
+    constexpr double kMinBox = 0.06;
+    const double nw = std::clamp(w, kMinBox, 1.0);
+    const double nh = std::clamp(h, kMinBox, 1.0);
+    const double nx = std::clamp(x, 0.0, 1.0 - nw);
+    const double ny = std::clamp(y, 0.0, 1.0 - nh);
+
+    auto &fr = m_params.beauty.faces[static_cast<std::size_t>(index)];
+    if (std::fabs(fr.x - nx) < 1e-5 && std::fabs(fr.y - ny) < 1e-5 &&
+        std::fabs(fr.width - nw) < 1e-5 && std::fabs(fr.height - nh) < 1e-5) {
+        return;
+    }
+    fr.x = nx;
+    fr.y = ny;
+    fr.width = nw;
+    fr.height = nh;
+    ++m_faceBoxesRevision;
+    emit facesChanged();
+    if (m_params.beauty.enabled) requestPreview();
+}
+
+void AppController::removeFaceRect(int index)
+{
+    if (index < 0 || index >= static_cast<int>(m_params.beauty.faces.size())) return;
+    m_params.beauty.faces.erase(m_params.beauty.faces.begin() + index);
+    updateFaceStatusText();
+    ++m_faceBoxesRevision;
+    emit faceListChanged();
+    emit facesChanged();
+    if (m_params.beauty.enabled) requestPreview();
+}
+
+QVariantMap AppController::faceRectInfo(int index) const
+{
+    QVariantMap map;
+    if (index < 0 || index >= static_cast<int>(m_params.beauty.faces.size())) return map;
+    const auto &fr = m_params.beauty.faces[static_cast<std::size_t>(index)];
+    map.insert(QStringLiteral("x"), fr.x);
+    map.insert(QStringLiteral("y"), fr.y);
+    map.insert(QStringLiteral("width"), fr.width);
+    map.insert(QStringLiteral("height"), fr.height);
+    map.insert(QStringLiteral("confidence"), fr.confidence);
+    return map;
+}
+
+void AppController::resetBeauty()
+{
+    ++m_faceDetectSerial;
+    m_faceDetecting = false;
+    m_facesCacheDirty = true;
+    m_params.beauty = beauty::BeautyParams{};
+    m_params.beauty.skinSmooth = 45.0;
+    m_params.beauty.whitening = 20.0;
+    m_params.beauty.rosy = 15.0;
+    m_params.beauty.useSkinMask = true;
+    m_params.beauty.autoDetectIfEmpty = false;
+    m_showFaceBoxes = true;
+    updateFaceStatusText();
+    ++m_faceBoxesRevision;
+    emit beautyChanged();
+    emit faceListChanged();
+    emit facesChanged();
+    requestPreview();
+}
+
 void AppController::refreshPreviewStamps()
 {
     if (!m_previewSource || m_previewSource->empty()) return;
@@ -1068,6 +1310,12 @@ bool AppController::loadImage(const QString &fileUrl)
 
     m_params.geometry = geometry::GeometryParams{};
     m_params.detail = filter::DetailParams{};
+    m_params.beauty = beauty::BeautyParams{};
+    m_params.beauty.skinSmooth = 45.0;
+    m_params.beauty.whitening = 20.0;
+    m_params.beauty.rosy = 15.0;
+    m_params.beauty.useSkinMask = true;
+    m_params.beauty.autoDetectIfEmpty = false;
     m_params.textLayers.clear();
     m_params.watermark = watermark::WatermarkParams{};
     m_textLayers.clear();
@@ -1079,10 +1327,18 @@ bool AppController::loadImage(const QString &fileUrl)
     m_wmIconName.clear();
     m_wmSourceType = 0;
     m_cropEditMode = false;
+    ++m_faceDetectSerial;
+    m_faceDetecting = false;
+    m_facesCacheDirty = true;
+    updateFaceStatusText();
+    ++m_faceBoxesRevision;
     emit geometryChanged();
     emit cropChanged();
     emit cropEditModeChanged();
     emit detailChanged();
+    emit beautyChanged();
+    emit faceListChanged();
+    emit facesChanged();
     emit textLayerListChanged();
     emit selectedTextChanged();
     notifyTextOverlayUpdated();

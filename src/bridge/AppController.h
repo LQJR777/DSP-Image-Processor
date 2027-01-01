@@ -101,6 +101,18 @@ class AppController : public QObject {
     Q_PROPERTY(double wmBoxNormW READ wmBoxNormW NOTIFY overlayBoundsChanged)
     Q_PROPERTY(double wmBoxNormH READ wmBoxNormH NOTIFY overlayBoundsChanged)
 
+    // 人脸检测与局部美颜参数
+    Q_PROPERTY(bool beautyEnabled READ beautyEnabled WRITE setBeautyEnabled NOTIFY beautyChanged)
+    Q_PROPERTY(double beautySmooth READ beautySmooth WRITE setBeautySmooth NOTIFY beautyChanged)
+    Q_PROPERTY(double beautyWhitening READ beautyWhitening WRITE setBeautyWhitening NOTIFY beautyChanged)
+    Q_PROPERTY(double beautyRosy READ beautyRosy WRITE setBeautyRosy NOTIFY beautyChanged)
+    Q_PROPERTY(bool beautyUseSkinMask READ beautyUseSkinMask WRITE setBeautyUseSkinMask NOTIFY beautyChanged)
+    Q_PROPERTY(bool showFaceBoxes READ showFaceBoxes WRITE setShowFaceBoxes NOTIFY beautyChanged)
+    Q_PROPERTY(bool faceDetecting READ faceDetecting NOTIFY facesChanged)
+    Q_PROPERTY(int faceCount READ faceCount NOTIFY faceListChanged)
+    Q_PROPERTY(QString faceDetectStatus READ faceDetectStatus NOTIFY facesChanged)
+    Q_PROPERTY(int faceBoxesRevision READ faceBoxesRevision NOTIFY facesChanged)
+
 public:
     explicit AppController(QObject *parent = nullptr);
 
@@ -232,6 +244,25 @@ public:
     void setWmSpacingY(double spacing);
     void setWmStagger(bool stagger);
 
+    // 人脸美颜读写接口
+    bool beautyEnabled() const noexcept { return m_params.beauty.enabled; }
+    double beautySmooth() const noexcept { return m_params.beauty.skinSmooth; }
+    double beautyWhitening() const noexcept { return m_params.beauty.whitening; }
+    double beautyRosy() const noexcept { return m_params.beauty.rosy; }
+    bool beautyUseSkinMask() const noexcept { return m_params.beauty.useSkinMask; }
+    bool showFaceBoxes() const noexcept { return m_showFaceBoxes; }
+    bool faceDetecting() const noexcept { return m_faceDetecting; }
+    int faceCount() const noexcept { return static_cast<int>(m_params.beauty.faces.size()); }
+    QString faceDetectStatus() const noexcept { return m_faceDetectStatus; }
+    int faceBoxesRevision() const noexcept { return m_faceBoxesRevision; }
+
+    void setBeautyEnabled(bool enabled);
+    void setBeautySmooth(double smooth);
+    void setBeautyWhitening(double whitening);
+    void setBeautyRosy(double rosy);
+    void setBeautyUseSkinMask(bool useSkinMask);
+    void setShowFaceBoxes(bool show);
+
     Q_INVOKABLE bool loadImage(const QString &fileUrl);
     Q_INVOKABLE bool saveImage(const QString &fileUrl);
 
@@ -263,6 +294,14 @@ public:
     Q_INVOKABLE void setWmPosition(double x, double y);
     Q_INVOKABLE void resetWatermark();
 
+    // 人脸检测与局部美颜交互接口
+    Q_INVOKABLE void detectFacesNow();
+    Q_INVOKABLE void addManualFaceRegion();
+    Q_INVOKABLE void updateFaceRect(int index, double x, double y, double w, double h);
+    Q_INVOKABLE void removeFaceRect(int index);
+    Q_INVOKABLE QVariantMap faceRectInfo(int index) const;
+    Q_INVOKABLE void resetBeauty();
+
     void requestPreview();
 
 signals:
@@ -281,6 +320,9 @@ signals:
     void textOverlayChanged();
     void watermarkChanged();
     void overlayBoundsChanged();
+    void beautyChanged();
+    void faceListChanged();
+    void facesChanged();
     void errorOccurred(const QString &message);
 
 private:
@@ -329,6 +371,8 @@ private:
     void refreshPreviewStamps();
     void updateOverlayBounds(int canvasW, int canvasH);
     void notifyTextOverlayUpdated();
+    void markFacesDirty();
+    void updateFaceStatusText();
 
     dsp::Pipeline m_pipeline;                           // 全分辨率管线（用于无损导出）
     std::shared_ptr<const ImageBuffer> m_previewSource; // 降采样预览缓冲（用于 60fps 实时交互）
@@ -364,6 +408,14 @@ private:
     std::shared_ptr<const ImageBuffer> m_wmIconStamp;
     double m_wmBoxNormW = 0.0;
     double m_wmBoxNormH = 0.0;
+
+    // 人脸检测与美颜状态
+    bool m_showFaceBoxes = true;
+    bool m_faceDetecting = false;
+    bool m_facesCacheDirty = true;
+    QString m_faceDetectStatus = QStringLiteral("尚未检测人脸");
+    int m_faceBoxesRevision = 0;
+    std::uint64_t m_faceDetectSerial = 0;
 };
 
 } // namespace dsp

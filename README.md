@@ -99,4 +99,4 @@ g++ -std=c++17 -I src src/core/ImageBuffer.cpp src/core/ColorSpace.cpp tests/tes
 - [x] 锐化与平滑滤波
 - [x] 文字工具与可见水印
 - [ ] 图像去雾
-- [ ] 人脸检测与局部美颜
+- [x] 人脸检测与局部美颜
