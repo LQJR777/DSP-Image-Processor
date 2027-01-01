@@ -21,9 +21,14 @@ ImageBuffer Pipeline::applyTo(const ImageBuffer &source, const AdjustParams &par
         result = filter::applyDetail(result, params.detail);
     }
 
-    // TODO: 接入去雾、局部美颜等后续模块
+    // TODO: 接入图像去雾（成员 A 模块）
 
-    // 3. 文字工具（多文本框顺序叠加）与可见水印（置管线末段，避免被滤波模糊或被裁剪破坏排版）
+    // 3. 人脸检测与局部美颜（仅作用于检测到的人脸掩码内，背景零改动）
+    if (params.beauty.isActive()) {
+        beauty::applyFaceBeautyInPlace(result, params.beauty);
+    }
+
+    // 4. 文字工具（多文本框顺序叠加）与可见水印（置管线末段，避免被滤波模糊或被裁剪破坏排版）
     if (!params.textLayers.empty()) {
         watermark::applyTextOverlaysInPlace(result, params.textLayers);
     }

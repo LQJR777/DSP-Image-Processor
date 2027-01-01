@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ImageBuffer.h"
+#include "core/advanced/FaceBeauty.h"
 #include "core/advanced/Watermark.h"
 #include "core/basic/Geometry.h"
 #include "core/basic/SpatialFilter.h"
@@ -21,9 +22,11 @@ struct AdjustParams {
     // 细节（空间域平滑与锐化）
     filter::DetailParams detail;
 
-    // 去雾与美颜 [0, 100]
+    // 去雾（成员 A 预留）
     double dehaze = 0.0;
-    double skinSmooth = 0.0;
+
+    // 人脸检测与局部美颜
+    beauty::BeautyParams beauty;
 
     // 文字工具（支持多文本框按顺序叠加）与可见水印
     std::vector<watermark::TextOverlayParams> textLayers;

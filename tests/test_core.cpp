@@ -1,6 +1,7 @@
 #include "core/ColorSpace.h"
 #include "core/ImageBuffer.h"
 #include "core/Pipeline.h"
+#include "core/advanced/FaceBeauty.h"
 #include "core/advanced/Watermark.h"
 #include "core/basic/Geometry.h"
 #include "core/basic/SpatialFilter.h"
@@ -781,6 +782,235 @@ static void testWatermark()
     }
 }
 
+static void testFaceBeauty()
+{
+    using namespace dsp::beauty;
+
+    // 1. YCbCr 椭圆肤色概率模型：真实肤色高分，非肤色背景低分
+    {
+        CHECK(skinProbabilityYCbCr(235, 195, 170) > 0.80, "skinProbability fair East Asian skin");
+        CHECK(skinProbabilityYCbCr(195, 145, 115) > 0.80, "skinProbability medium skin");
+        CHECK(skinProbabilityYCbCr(145, 100, 75) > 0.75, "skinProbability tanned skin");
+
+        CHECK(skinProbabilityYCbCr(180, 180, 180) < 0.05, "skinProbability neutral gray rejected");
+        CHECK(skinProbabilityYCbCr(70, 95, 130) < 0.05, "skinProbability cool blue rejected");
+        CHECK(skinProbabilityYCbCr(230, 215, 130) < 0.15, "skinProbability yellow wall rejected");
+        CHECK(skinProbabilityYCbCr(210, 40, 45) < 0.15, "skinProbability saturated red rejected");
+        CHECK(skinProbabilityYCbCr(25, 20, 18) < 0.05, "skinProbability dark eye/hair rejected");
+    }
+
+    // 构造合成人像测试图：带纹理的冷蓝灰背景 + 居中椭圆人脸（含轻微肤质噪点 + 暗色双眼与嘴部）
+    auto makePortrait = [](int w, int h) {
+        dsp::ImageBuffer img(w, h);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                std::uint8_t *p = img.pixel(x, y);
+                // 纹理冷色背景（便于验证背景零改动）
+                p[0] = static_cast<std::uint8_t>(60 + ((x * 3 + y * 5) % 25));
+                p[1] = static_cast<std::uint8_t>(90 + ((x * 7 + y * 3) % 25));
+                p[2] = static_cast<std::uint8_t>(130 + ((x * 5 + y * 7) % 25));
+                p[3] = 255;
+            }
+        }
+
+        const double cx = w * 0.5;
+        const double cy = h * 0.48;
+        const double rx = w * 0.22;
+        const double ry = h * 0.28;
+
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const double dx = (x - cx) / rx;
+                const double dy = (y - cy) / ry;
+                if (dx * dx + dy * dy <= 1.0) {
+                    const int noise = (((x * 13 + y * 17) % 15) - 7); // 轻微皮肤纹理噪点
+                    std::uint8_t *p = img.pixel(x, y);
+                    p[0] = dsp::clamp8(205 + noise);
+                    p[1] = dsp::clamp8(158 + noise);
+                    p[2] = dsp::clamp8(130 + noise);
+                    p[3] = 255;
+                }
+            }
+        }
+
+        // 绘制暗色双眼与嘴部特征（提供真实五官亮度对比）
+        auto drawSpot = [&](double sx, double sy, double srX, double srY,
+                            std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    const double dx = (x - sx) / srX;
+                    const double dy = (y - sy) / srY;
+                    if (dx * dx + dy * dy <= 1.0) {
+                        std::uint8_t *p = img.pixel(x, y);
+                        p[0] = r; p[1] = g; p[2] = b; p[3] = 255;
+                    }
+                }
+            }
+        };
+        drawSpot(cx - rx * 0.36, cy - ry * 0.16, rx * 0.14, ry * 0.08, 35, 30, 28); // 左眼
+        drawSpot(cx + rx * 0.36, cy - ry * 0.16, rx * 0.14, ry * 0.08, 35, 30, 28); // 右眼
+        drawSpot(cx, cy + ry * 0.38, rx * 0.24, ry * 0.07, 155, 70, 75);            // 嘴唇
+        return img;
+    };
+
+    // 2. 纯 C++ Viola-Jones Haar 级联权重加载与抗误检负样本测试
+    {
+        const bool loaded = loadHaarCascade("assets/haarcascade_frontalface_alt2.xml") ||
+                            loadHaarCascade("../assets/haarcascade_frontalface_alt2.xml") ||
+                            loadHaarCascade("../../assets/haarcascade_frontalface_alt2.xml");
+        CHECK(loaded && isHaarCascadeLoaded(), "loadHaarCascade loads alt2 XML weights");
+        CHECK(haarCascadeStageCount() == 20, "haarCascadeStageCount == 20");
+
+        dsp::ImageBuffer pureBg(120, 120);
+        pureBg.fill(70, 100, 140, 255);
+        CHECK(detectFaces(pureBg).empty(), "detectFaces finds 0 faces on pure blue background");
+
+        // 抗误检负样本 1：高频混沌暖色树叶/网格噪声图 -> 必须 0 误检
+        dsp::ImageBuffer foliageNoise(160, 160);
+        for (int y = 0; y < 160; ++y) {
+            for (int x = 0; x < 160; ++x) {
+                std::uint8_t *p = foliageNoise.pixel(x, y);
+                const bool brightLeaf = (((x * 7 + y * 13) ^ (x * 3 - y * 5)) & 3) != 0;
+                p[0] = brightLeaf ? 200 : 50;
+                p[1] = brightLeaf ? 155 : 65;
+                p[2] = brightLeaf ? 125 : 40;
+                p[3] = 255;
+            }
+        }
+        CHECK(detectFaces(foliageNoise).empty(), "detectFaces rejects chaotic warm foliage/mesh");
+
+        // 抗误检负样本 2：斜向平滑肤色长条/腿部 + 单侧暗带 -> 必须 0 误检
+        dsp::ImageBuffer legLike(160, 160);
+        legLike.fill(40, 50, 70, 255);
+        for (int y = 10; y < 155; ++y) {
+            const int cxLeg = 45 + (y * 35) / 160;
+            for (int x = cxLeg - 24; x <= cxLeg + 24; ++x) {
+                if (x < 0 || x >= 160) continue;
+                std::uint8_t *p = legLike.pixel(x, y);
+                const bool strap = (y >= 70 && y <= 78 && x > cxLeg - 5);
+                p[0] = strap ? 45 : 210;
+                p[1] = strap ? 35 : 168;
+                p[2] = strap ? 30 : 142;
+                p[3] = 255;
+            }
+        }
+        CHECK(detectFaces(legLike).empty(), "detectFaces rejects diagonal skin leg with strap");
+
+        // 抗误检负样本 3：纯平暖米黄墙面 -> 必须 0 误检
+        dsp::ImageBuffer beigeWall(140, 140);
+        beigeWall.fill(210, 178, 152, 255);
+        CHECK(detectFaces(beigeWall).empty(), "detectFaces rejects uniform warm beige wall");
+
+        // 抗误检负样本 4：上暗下亮路面+路沿阴影条纹 -> 必须 0 误检
+        dsp::ImageBuffer sidewalk(160, 160);
+        for (int y = 0; y < 160; ++y) {
+            for (int x = 0; x < 160; ++x) {
+                std::uint8_t *p = sidewalk.pixel(x, y);
+                if (y < 60) {
+                    p[0] = 65; p[1] = 75; p[2] = 60;
+                } else if (y > 115 && y < 126) {
+                    p[0] = 95; p[1] = 90; p[2] = 85;
+                } else {
+                    p[0] = 225; p[1] = 205; p[2] = 175;
+                }
+                p[3] = 255;
+            }
+        }
+        CHECK(detectFaces(sidewalk).empty(), "detectFaces rejects backlit sidewalk with curb shadow");
+    }
+
+    // 3. 羽化掩码：中心高权重、暗色眼睛受肤色保护降权、椭圆外严格为 0
+    {
+        const dsp::ImageBuffer portrait = makePortrait(160, 160);
+        const auto mask = buildFaceMaskROI(portrait, 40, 30, 80, 100, true);
+        CHECK(mask.size() == 80u * 100u, "buildFaceMaskROI size");
+        // 椭圆中心皮肤区域（脸颊/鼻梁）权重高
+        const float centerW = mask[50u * 80u + 40u];
+        // ROI 四个角（椭圆外）必须严格 0.0f
+        const float cornerW = mask[0];
+        // 左眼中心相对 ROI 坐标约为 (40 - 13, 47 - 7) = (27, 40)
+        const float eyeW = mask[40u * 80u + 27u];
+        CHECK(centerW > 0.80f, "buildFaceMaskROI center high weight");
+        CHECK(cornerW == 0.0f, "buildFaceMaskROI corner strictly zero");
+        CHECK(eyeW < centerW * 0.5f, "buildFaceMaskROI protects dark eye feature");
+    }
+
+    // 4. 局部双边滤波保边性验证：平坦区微弱噪点被平滑，强阶跃边缘保持锐利
+    {
+        dsp::ImageBuffer edgeImg(32, 16);
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                std::uint8_t *p = edgeImg.pixel(x, y);
+                const int base = (x < 16) ? 60 : 210;
+                const int noise = ((x + y) % 2 == 0) ? 5 : -5;
+                const std::uint8_t v = dsp::clamp8(base + noise);
+                p[0] = v; p[1] = v; p[2] = v; p[3] = 255;
+            }
+        }
+        std::vector<float> fullMask(32u * 16u, 1.0f);
+        const dsp::ImageBuffer bilat = bilateralFilterROI(edgeImg, 0, 0, 32, 16, fullMask, 3, 2.5, 25.0);
+        // 平坦区噪点方差显著降低
+        const int diffBefore = std::abs(static_cast<int>(edgeImg.pixel(6, 8)[0]) - static_cast<int>(edgeImg.pixel(7, 8)[0]));
+        const int diffAfter = std::abs(static_cast<int>(bilat.pixel(6, 8)[0]) - static_cast<int>(bilat.pixel(7, 8)[0]));
+        CHECK(diffAfter < diffBefore, "bilateralFilterROI smooths flat-region small noise");
+        // 阶跃边缘 (x=15 vs x=16) 仍保持超过 120 的陡峭跃变
+        const int edgeGap = std::abs(static_cast<int>(bilat.pixel(16, 8)[0]) - static_cast<int>(bilat.pixel(15, 8)[0]));
+        CHECK(edgeGap > 120, "bilateralFilterROI preserves strong step edge");
+    }
+
+    // 5. 局部美颜核心约束：人脸内变亮变平滑变红润，人脸框外背景 100% 逐字节零改动
+    {
+        const dsp::ImageBuffer portrait = makePortrait(160, 160);
+        FaceRect fr{0.25, 0.18, 0.50, 0.60, 0.95};
+        BeautyParams bp;
+        bp.enabled = true;
+        bp.skinSmooth = 80.0;
+        bp.whitening = 70.0;
+        bp.rosy = 60.0;
+        bp.useSkinMask = true;
+        bp.autoDetectIfEmpty = false;
+        bp.faces.push_back(fr);
+
+        const dsp::ImageBuffer out = applyFaceBeauty(portrait, bp);
+
+        // 脸部中心皮肤应明显提亮（美白生效）且更红润
+        const std::uint8_t *origCenter = portrait.pixel(80, 80);
+        const std::uint8_t *outCenter = out.pixel(80, 80);
+        CHECK(outCenter[0] > origCenter[0] + 10 && outCenter[1] > origCenter[1] + 5,
+              "applyFaceBeauty brightens and enhances face skin");
+
+        // 严格逐像素检查人脸框外全部背景像素零改动
+        const int rx0 = static_cast<int>(std::floor(fr.x * 160));
+        const int ry0 = static_cast<int>(std::floor(fr.y * 160));
+        const int rx1 = static_cast<int>(std::ceil((fr.x + fr.width) * 160));
+        const int ry1 = static_cast<int>(std::ceil((fr.y + fr.height) * 160));
+        bool backgroundUntouched = true;
+        for (int y = 0; y < 160 && backgroundUntouched; ++y) {
+            for (int x = 0; x < 160; ++x) {
+                if (x >= rx0 && x < rx1 && y >= ry0 && y < ry1) continue;
+                const std::uint8_t *a = portrait.pixel(x, y);
+                const std::uint8_t *b = out.pixel(x, y);
+                if (a[0] != b[0] || a[1] != b[1] || a[2] != b[2] || a[3] != b[3]) {
+                    backgroundUntouched = false;
+                    break;
+                }
+            }
+        }
+        CHECK(backgroundUntouched, "applyFaceBeauty strictly zero-modification outside face ROI");
+
+        // 6. Pipeline 端到端集成（Geometry + Detail + FaceBeauty + Text + Watermark）
+        dsp::Pipeline pipe;
+        pipe.setSource(portrait);
+        dsp::AdjustParams ap;
+        ap.beauty = bp;
+        pipe.setParams(ap);
+        const dsp::ImageBuffer pipeOut = pipe.apply();
+        CHECK(pipeOut.pixel(80, 80)[0] > origCenter[0] + 10 &&
+                  pipeOut.pixel(5, 5)[0] == portrait.pixel(5, 5)[0],
+              "Pipeline integrates FaceBeauty with untouched background");
+    }
+}
+
 int main()
 {
     testImageBuffer();
@@ -788,6 +1018,7 @@ int main()
     testGeometry();
     testSpatialFilter();
     testWatermark();
+    testFaceBeauty();
     if (g_failures == 0) {
         std::printf("ALL TESTS PASSED\n");
         return 0;
