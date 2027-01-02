@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 // 通用滑块控件：标签 + 可编辑数值输入（支持 1 位小数）+ 滑块
 Column {
@@ -14,16 +15,13 @@ Column {
     signal moved(real v)
     spacing: 2
 
-    Row {
+    RowLayout {
         width: parent.width
         spacing: 4
 
         Label {
-            width: parent.width - valueField.width
-                   - (root.suffix.length > 0 ? suffixLabel.width + parent.spacing : 0)
-                   - parent.spacing
-            height: valueField.height
-            verticalAlignment: Text.AlignVCenter
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             text: root.label
             color: "#c8c8c8"
             font.pixelSize: 12
@@ -33,8 +31,9 @@ Column {
         // 数值输入框：可直接键入具体数值（保留 1 位小数）
         TextField {
             id: valueField
-            width: 58
-            implicitHeight: 24
+            Layout.preferredWidth: 58
+            Layout.preferredHeight: 24
+            Layout.alignment: Qt.AlignVCenter
             font.pixelSize: 12
             color: "#4da6ff"
             horizontalAlignment: Text.AlignRight
@@ -68,8 +67,7 @@ Column {
         Label {
             id: suffixLabel
             visible: root.suffix.length > 0
-            height: valueField.height
-            verticalAlignment: Text.AlignVCenter
+            Layout.alignment: Qt.AlignVCenter
             text: root.suffix
             color: "#9e9e9e"
             font.pixelSize: 12

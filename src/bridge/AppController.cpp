@@ -327,6 +327,8 @@ void AppController::setCurvePoints(int channel, const QVariantList &points)
             vec.push_back(tone::CurvePoint{std::clamp(x, 0.0, 1.0), std::clamp(y, 0.0, 1.0)});
         }
     }
+    // 用户编辑曲线后自动启用，避免"改了曲线却看不到效果"
+    m_params.curves.enabled = true;
     emit curvesChanged();
     requestPreview();
 }

@@ -124,12 +124,7 @@ ApplicationWindow {
                         text: modelData
                         hoverEnabled: true
                         readonly property bool isActive: root.activeTool === index
-                        onClicked: {
-                            root.activeTool = index
-                            if (index === 0 && appController.hasImage && !appController.cropEditMode) {
-                                appController.cropEditMode = true
-                            }
-                        }
+                        onClicked: root.activeTool = index
                         background: Rectangle {
                             radius: 6
                             color: toolBtn.isActive
