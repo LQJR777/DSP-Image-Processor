@@ -15,6 +15,17 @@ Column {
     signal moved(real v)
     spacing: 2
 
+    // 输入框宽度需完整容纳当前范围下最长的数值（如 "-100.0"），
+    // 高度需不小于字体行高 + 控件内边距，否则文字会被上下裁切。
+    FontMetrics {
+        id: valueFontMetrics
+        font: valueField.font
+    }
+    readonly property real valueFieldWidth: Math.ceil(Math.max(
+        valueFontMetrics.advanceWidth(Number(root.from).toFixed(root.decimals)),
+        valueFontMetrics.advanceWidth(Number(root.to).toFixed(root.decimals))
+    )) + valueField.leftPadding + valueField.rightPadding + 10
+
     RowLayout {
         width: parent.width
         spacing: 4
@@ -31,12 +42,13 @@ Column {
         // 数值输入框：可直接键入具体数值（保留 1 位小数）
         TextField {
             id: valueField
-            Layout.preferredWidth: 58
-            Layout.preferredHeight: 24
+            Layout.preferredWidth: root.valueFieldWidth
+            Layout.preferredHeight: 30
             Layout.alignment: Qt.AlignVCenter
             font.pixelSize: 12
             color: "#4da6ff"
-            horizontalAlignment: Text.AlignRight
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
             selectByMouse: true
             text: Number(slider.value).toFixed(root.decimals)
             validator: DoubleValidator {
