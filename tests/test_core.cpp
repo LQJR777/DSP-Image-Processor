@@ -1,10 +1,13 @@
 #include "core/ColorSpace.h"
 #include "core/ImageBuffer.h"
 #include "core/Pipeline.h"
+#include "core/advanced/Dehaze.h"
 #include "core/advanced/FaceBeauty.h"
 #include "core/advanced/Watermark.h"
+#include "core/basic/ColorAdjust.h"
 #include "core/basic/Geometry.h"
 #include "core/basic/SpatialFilter.h"
+#include "core/basic/Tone.h"
 
 #include <cmath>
 #include <cstdio>
@@ -1011,12 +1014,203 @@ static void testFaceBeauty()
     }
 }
 
+static bool bytesEqual(const dsp::ImageBuffer &a, const dsp::ImageBuffer &b)
+{
+    if (a.width() != b.width() || a.height() != b.height()) return false;
+    for (std::size_t i = 0; i < a.byteCount(); ++i) {
+        if (a.data()[i] != b.data()[i]) return false;
+    }
+    return true;
+}
+
+static void testTone()
+{
+    using namespace dsp::tone;
+
+    // 1. 曲线 LUT：对角两点恒等（线性与样条均一致）
+    {
+        const std::vector<CurvePoint> id{{0.0, 0.0}, {1.0, 1.0}};
+        const auto lutLin = buildCurveLUT(id, CurveMethod::Linear);
+        const auto lutSpl = buildCurveLUT(id, CurveMethod::Spline);
+        bool ok = true;
+        for (int i = 0; i < 256; ++i) {
+            if (lutLin[static_cast<std::size_t>(i)] != i ||
+                lutSpl[static_cast<std::size_t>(i)] != i) {
+                ok = false;
+                break;
+            }
+        }
+        CHECK(ok, "curve LUT identity for diagonal 2-point");
+    }
+
+    // 2. 曲线 LUT：分段线性中点提升
+    {
+        const std::vector<CurvePoint> pts{{0.0, 0.0}, {0.5, 1.0}, {1.0, 1.0}};
+        const auto lut = buildCurveLUT(pts, CurveMethod::Linear);
+        CHECK(lut[64] == 128, "linear curve midpoint x=0.25 -> 128");
+        CHECK(lut[127] == 255 || lut[128] == 255, "linear curve reaches 255 at x=0.5");
+    }
+
+    // 3. 直方图统计：纯色图各通道计数等于像素总数
+    {
+        dsp::ImageBuffer img(10, 8);
+        img.fill(20, 120, 220, 255);
+        const Histogram h = computeHistogram(img);
+        const std::size_t total = img.pixelCount();
+        CHECK(h.r[20] == total && h.g[120] == total && h.b[220] == total,
+              "histogram solid color bins == pixelCount");
+    }
+
+    // 4. 直方图均衡：低对比度图动态范围被拉伸
+    {
+        dsp::ImageBuffer img(64, 64);
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                std::uint8_t *p = img.pixel(x, y);
+                const std::uint8_t v = static_cast<std::uint8_t>(100 + (x * 40) / 64);
+                p[0] = p[1] = p[2] = v;
+                p[3] = 255;
+            }
+        }
+        auto range = [](const dsp::ImageBuffer &im) {
+            std::uint8_t mn = 255, mx = 0;
+            for (std::size_t i = 0; i < im.byteCount(); i += 4) {
+                if (im.data()[i] < mn) mn = im.data()[i];
+                if (im.data()[i] > mx) mx = im.data()[i];
+            }
+            return static_cast<int>(mx) - static_cast<int>(mn);
+        };
+        const int before = range(img);
+        const dsp::ImageBuffer eq = equalizeHistogram(img);
+        CHECK(range(eq) > before, "equalizeHistogram widens dynamic range");
+    }
+
+    // 5. 光影：恒等返回原图、亮度提升黑点、对比度轴心不变
+    {
+        dsp::ImageBuffer img(8, 8);
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                std::uint8_t *p = img.pixel(x, y);
+                p[0] = static_cast<std::uint8_t>(x * 30);
+                p[1] = static_cast<std::uint8_t>(y * 30);
+                p[2] = static_cast<std::uint8_t>((x + y) * 15);
+                p[3] = 255;
+            }
+        }
+        const dsp::ImageBuffer identity = applyTone(img, 0, 0, 0, false, CurvesParams{});
+        CHECK(bytesEqual(img, identity), "applyTone identity returns clone");
+
+        dsp::ImageBuffer black(4, 4);
+        black.fill(0, 0, 0, 255);
+        const dsp::ImageBuffer bright = applyTone(black, 100, 0, 0, false, CurvesParams{});
+        CHECK(bright.pixel(0, 0)[0] == 255, "brightness +100 lifts black to 255");
+
+        dsp::ImageBuffer gray(4, 4);
+        gray.fill(128, 128, 128, 255);
+        const dsp::ImageBuffer contrasted = applyTone(gray, 0, 0, 60, false, CurvesParams{});
+        CHECK(contrasted.pixel(0, 0)[0] == 128, "contrast keeps pivot 128 unchanged");
+    }
+}
+
+static void testColor()
+{
+    using namespace dsp::coloradjust;
+
+    dsp::ImageBuffer img(4, 4);
+    img.fill(200, 100, 50, 255);
+
+    // 1. 恒等
+    {
+        const dsp::ImageBuffer out = applyColor(img, ColorParams{});
+        CHECK(bytesEqual(img, out), "applyColor identity returns clone");
+    }
+
+    // 2. 全局饱和度 -100 -> 灰度
+    {
+        ColorParams p;
+        p.saturation = -100.0;
+        const dsp::ImageBuffer out = applyColor(img, p);
+        const std::uint8_t *px = out.pixel(1, 1);
+        CHECK(px[0] == px[1] && px[1] == px[2], "saturation -100 produces grayscale");
+    }
+
+    // 3. 色温变暖：R 增 B 减
+    {
+        ColorParams p;
+        p.temperature = 100.0;
+        const dsp::ImageBuffer out = applyColor(img, p);
+        CHECK(out.pixel(1, 1)[0] > 200 && out.pixel(1, 1)[2] < 50,
+              "temperature warm raises R lowers B");
+    }
+
+    // 4. HSL 分色：仅红色区去饱和 -> 红像素变灰
+    {
+        dsp::ImageBuffer red(4, 4);
+        red.fill(255, 0, 0, 255);
+        ColorParams p;
+        p.hsl[0].saturation = -100.0;
+        const dsp::ImageBuffer out = applyColor(red, p);
+        const std::uint8_t *px = out.pixel(1, 1);
+        CHECK(px[0] == px[1] && px[1] == px[2], "HSL red-range desaturation turns red gray");
+    }
+}
+
+static void testDehaze()
+{
+    // 1. strength 0 -> 原图
+    {
+        dsp::ImageBuffer img(16, 16);
+        img.fill(120, 150, 180, 255);
+        const dsp::ImageBuffer out = dsp::dehaze::applyDehaze(img, 0.0);
+        CHECK(bytesEqual(img, out), "dehaze strength 0 returns clone");
+    }
+
+    // 2. 均匀雾图基本不变
+    {
+        dsp::ImageBuffer img(32, 32);
+        img.fill(200, 200, 200, 255);
+        const dsp::ImageBuffer out = dsp::dehaze::applyDehaze(img, 100.0);
+        const std::uint8_t *px = out.pixel(16, 16);
+        CHECK(std::abs(static_cast<int>(px[0]) - 200) <= 2, "dehaze uniform haze unchanged");
+    }
+
+    // 3. 合成低对比度雾图去雾后对比度提升
+    {
+        dsp::ImageBuffer img(48, 48);
+        for (int y = 0; y < 48; ++y) {
+            for (int x = 0; x < 48; ++x) {
+                std::uint8_t *p = img.pixel(x, y);
+                const double orig = ((x / 12 + y / 12) % 2 == 0) ? 255.0 : 0.0;
+                const double hazy = orig * 0.3 + 220.0 * 0.7; // I = orig*t + A*(1-t)
+                p[0] = p[1] = p[2] = static_cast<std::uint8_t>(std::lround(hazy));
+                p[3] = 255;
+            }
+        }
+        auto range = [](const dsp::ImageBuffer &im) {
+            std::uint8_t mn = 255, mx = 0;
+            for (std::size_t i = 0; i < im.byteCount(); i += 4) {
+                const std::uint8_t yv = static_cast<std::uint8_t>(std::lround(
+                    0.299 * im.data()[i] + 0.587 * im.data()[i + 1] + 0.114 * im.data()[i + 2]));
+                if (yv < mn) mn = yv;
+                if (yv > mx) mx = yv;
+            }
+            return static_cast<int>(mx) - static_cast<int>(mn);
+        };
+        const int before = range(img);
+        const dsp::ImageBuffer out = dsp::dehaze::applyDehaze(img, 100.0);
+        CHECK(range(out) > before, "dehaze increases contrast of hazy checkerboard");
+    }
+}
+
 int main()
 {
     testImageBuffer();
     testColorSpace();
     testGeometry();
     testSpatialFilter();
+    testTone();
+    testColor();
+    testDehaze();
     testWatermark();
     testFaceBeauty();
     if (g_failures == 0) {

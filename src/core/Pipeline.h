@@ -1,10 +1,13 @@
 #pragma once
 
 #include "core/ImageBuffer.h"
+#include "core/advanced/Dehaze.h"
 #include "core/advanced/FaceBeauty.h"
 #include "core/advanced/Watermark.h"
+#include "core/basic/ColorAdjust.h"
 #include "core/basic/Geometry.h"
 #include "core/basic/SpatialFilter.h"
+#include "core/basic/Tone.h"
 
 #include <vector>
 
@@ -19,10 +22,17 @@ struct AdjustParams {
     double exposure = 0.0;
     double contrast = 0.0;
 
+    // 曲线与直方图均衡（成员 A 模块）
+    tone::CurvesParams curves;
+    bool histogramEqualize = false;
+
+    // 色彩调节（饱和度 / 色温 / 色调 / HSL 分色）
+    coloradjust::ColorParams color;
+
     // 细节（空间域平滑与锐化）
     filter::DetailParams detail;
 
-    // 去雾（成员 A 预留）
+    // 去雾强度 [0, 100]
     double dehaze = 0.0;
 
     // 人脸检测与局部美颜
