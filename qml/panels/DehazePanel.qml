@@ -33,7 +33,7 @@ ColumnLayout {
         suffix: "%"
         enabled: appController.hasImage
         value: appController.dehazeStrength
-        onMoved: appController.dehazeStrength = value
+        onMoved: appController.dehazeStrength = v
     }
 
     Label {

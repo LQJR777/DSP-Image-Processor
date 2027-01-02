@@ -42,7 +42,7 @@ ColumnLayout {
             from: -100; to: 100
             enabled: appController.hasImage
             value: appController.brightness
-            onMoved: appController.brightness = value
+            onMoved: appController.brightness = v
         }
         CustomSlider {
             width: parent.width
@@ -50,7 +50,7 @@ ColumnLayout {
             from: -100; to: 100
             enabled: appController.hasImage
             value: appController.exposure
-            onMoved: appController.exposure = value
+            onMoved: appController.exposure = v
         }
         CustomSlider {
             width: parent.width
@@ -58,7 +58,7 @@ ColumnLayout {
             from: -100; to: 100
             enabled: appController.hasImage
             value: appController.contrast
-            onMoved: appController.contrast = value
+            onMoved: appController.contrast = v
         }
     }
 
@@ -73,7 +73,7 @@ ColumnLayout {
             from: -100; to: 100
             enabled: appController.hasImage
             value: appController.saturation
-            onMoved: appController.saturation = value
+            onMoved: appController.saturation = v
         }
         CustomSlider {
             width: parent.width
@@ -81,7 +81,7 @@ ColumnLayout {
             from: -100; to: 100
             enabled: appController.hasImage
             value: appController.temperature
-            onMoved: appController.temperature = value
+            onMoved: appController.temperature = v
         }
         CustomSlider {
             width: parent.width
@@ -89,7 +89,7 @@ ColumnLayout {
             from: -100; to: 100
             enabled: appController.hasImage
             value: appController.tint
-            onMoved: appController.tint = value
+            onMoved: appController.tint = v
         }
     }
 
@@ -115,7 +115,7 @@ ColumnLayout {
             suffix: "°"
             enabled: appController.hasImage
             value: appController.rangeHueShift
-            onMoved: appController.rangeHueShift = value
+            onMoved: appController.rangeHueShift = v
         }
         CustomSlider {
             width: parent.width
@@ -124,7 +124,7 @@ ColumnLayout {
             suffix: "%"
             enabled: appController.hasImage
             value: appController.rangeSaturation
-            onMoved: appController.rangeSaturation = value
+            onMoved: appController.rangeSaturation = v
         }
         CustomSlider {
             width: parent.width
@@ -133,7 +133,7 @@ ColumnLayout {
             suffix: "%"
             enabled: appController.hasImage
             value: appController.rangeLuminance
-            onMoved: appController.rangeLuminance = value
+            onMoved: appController.rangeLuminance = v
         }
     }
 

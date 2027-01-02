@@ -3,13 +3,15 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Window
 import "panels"
 import "components"
 
 ApplicationWindow {
     id: root
-    width: 1440
-    height: 900
+    // 默认窗口尺寸不超过可用屏幕范围，避免高 DPI 缩放下右侧参数面板超出屏幕
+    width: Math.min(1440, Screen.desktopAvailableWidth)
+    height: Math.min(900, Screen.desktopAvailableHeight)
     visible: true
     title: qsTr("DSP Image Processor")
     color: "#121212"
