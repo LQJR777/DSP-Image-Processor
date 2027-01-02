@@ -29,6 +29,7 @@ int sampleIndex(int i, int size, BorderMode mode) noexcept
     case BorderMode::Clamp:
         return i < 0 ? 0 : size - 1;
     case BorderMode::Mirror: {
+        if (size == 1) return 0;
         while (i < 0 || i >= size) {
             if (i < 0) i = -i;
             if (i >= size) i = 2 * (size - 1) - i;

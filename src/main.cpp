@@ -9,13 +9,19 @@
 
 int main(int argc, char *argv[])
 {
+    qputenv("QT_QUICK_CONTROLS_MATERIAL_THEME", "Dark");
+    qputenv("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "#1e88e5");
+    qputenv("QT_QUICK_CONTROLS_MATERIAL_PRIMARY", "#263238");
+
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("processor"), new dsp::ImageProvider());
+    auto *provider = new dsp::ImageProvider();
+    engine.addImageProvider(QStringLiteral("processor"), provider);
 
     dsp::AppController controller;
+    controller.setImageProvider(provider);
     engine.rootContext()->setContextProperty(QStringLiteral("appController"), &controller);
 
     const QUrl url(QStringLiteral("qrc:/DSImageProcessor/qml/Main.qml"));

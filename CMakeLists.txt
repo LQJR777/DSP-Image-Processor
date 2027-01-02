@@ -32,6 +32,14 @@ add_library(dsp_core STATIC
     src/core/ImageBuffer.cpp
     src/core/ColorSpace.h
     src/core/ColorSpace.cpp
+    src/core/basic/Geometry.h
+    src/core/basic/Geometry.cpp
+    src/core/basic/SpatialFilter.h
+    src/core/basic/SpatialFilter.cpp
+    src/core/advanced/Watermark.h
+    src/core/advanced/Watermark.cpp
+    src/core/advanced/FaceBeauty.h
+    src/core/advanced/FaceBeauty.cpp
     src/core/Pipeline.h
     src/core/Pipeline.cpp
 )
@@ -72,10 +80,21 @@ qt_add_qml_module(DSImageProcessor
         qml/components/CollapsiblePanel.qml
         qml/components/CompareView.qml
         qml/panels/CropPanel.qml
+        qml/panels/CropOverlay.qml
+        qml/panels/DetailPanel.qml
+        qml/panels/WatermarkPanel.qml
+        qml/panels/TextWatermarkOverlay.qml
         qml/panels/HistogramPanel.qml
         qml/panels/CurvesPanel.qml
         qml/panels/BeautyPanel.qml
+        qml/panels/FaceBeautyOverlay.qml
         qml/panels/DehazePanel.qml
+)
+
+qt_add_resources(DSImageProcessor "dsp_assets"
+    PREFIX "/"
+    FILES
+        assets/haarcascade_frontalface_alt2.xml
 )
 
 target_link_libraries(DSImageProcessor

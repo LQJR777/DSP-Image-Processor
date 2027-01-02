@@ -18,6 +18,7 @@ public:
     static QImage toQImage(const ImageBuffer &buffer);
 
     void setImage(const ImageBuffer &buffer);
+    void setQImage(QImage image);
     QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 
 private:

@@ -1,24 +1,36 @@
 #pragma once
 
 #include "core/ImageBuffer.h"
+#include "core/advanced/FaceBeauty.h"
+#include "core/advanced/Watermark.h"
+#include "core/basic/Geometry.h"
+#include "core/basic/SpatialFilter.h"
 
 #include <vector>
 
 namespace dsp {
 
 struct AdjustParams {
+    // 构图与几何变换
+    geometry::GeometryParams geometry;
+
     // 光影 [-100, 100]
     double brightness = 0.0;
     double exposure = 0.0;
     double contrast = 0.0;
 
-    // 细节 [0, 100]
-    double sharpen = 0.0;
-    double smooth = 0.0;
+    // 细节（空间域平滑与锐化）
+    filter::DetailParams detail;
 
-    // 去雾与美颜 [0, 100]
+    // 去雾（成员 A 预留）
     double dehaze = 0.0;
-    double skinSmooth = 0.0;
+
+    // 人脸检测与局部美颜
+    beauty::BeautyParams beauty;
+
+    // 文字工具（支持多文本框按顺序叠加）与可见水印
+    std::vector<watermark::TextOverlayParams> textLayers;
+    watermark::WatermarkParams watermark;
 };
 
 // 非破坏性处理管线：保留原图，按当前参数重新计算输出
@@ -32,6 +44,7 @@ public:
 
     // TODO: 按顺序接入各处理模块（调色、曲线、滤波、去雾、美颜）
     ImageBuffer apply() const;
+    static ImageBuffer applyTo(const ImageBuffer &source, const AdjustParams &params);
 
 private:
     ImageBuffer m_source;

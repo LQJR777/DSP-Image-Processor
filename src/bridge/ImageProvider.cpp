@@ -22,9 +22,13 @@ QImage ImageProvider::toQImage(const ImageBuffer &buffer)
 
 void ImageProvider::setImage(const ImageBuffer &buffer)
 {
-    QImage img = toQImage(buffer);
+    setQImage(toQImage(buffer));
+}
+
+void ImageProvider::setQImage(QImage image)
+{
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_image = std::move(img);
+    m_image = std::move(image);
 }
 
 QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
