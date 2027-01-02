@@ -151,6 +151,7 @@ public:
     QUrl previewUrl() const noexcept { return m_previewUrl; }
     QUrl originalPreviewUrl() const noexcept
     {
+        if (m_pipeline.source().empty()) return QUrl();
         return QUrl(QStringLiteral("image://processor/original?v=%1").arg(m_originalVersion));
     }
     bool hasOriginal() const noexcept { return !m_pipeline.source().empty(); }

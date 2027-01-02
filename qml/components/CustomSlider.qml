@@ -9,10 +9,9 @@ Column {
     property real from: -100
     property real to: 100
     property real stepSize: 1
-    property bool enabled: true
     property string suffix: ""
     property alias value: slider.value
-    signal valueChanged(real v)
+    signal moved(real v)
     spacing: 2
 
     Row {
@@ -39,6 +38,6 @@ Column {
         to: root.to
         stepSize: root.stepSize
         enabled: root.enabled
-        onMoved: root.valueChanged(slider.value)
+        onMoved: root.moved(slider.value)
     }
 }
