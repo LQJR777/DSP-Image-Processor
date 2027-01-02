@@ -36,10 +36,16 @@ add_library(dsp_core STATIC
     src/core/basic/Geometry.cpp
     src/core/basic/SpatialFilter.h
     src/core/basic/SpatialFilter.cpp
+    src/core/basic/Tone.h
+    src/core/basic/Tone.cpp
+    src/core/basic/ColorAdjust.h
+    src/core/basic/ColorAdjust.cpp
     src/core/advanced/Watermark.h
     src/core/advanced/Watermark.cpp
     src/core/advanced/FaceBeauty.h
     src/core/advanced/FaceBeauty.cpp
+    src/core/advanced/Dehaze.h
+    src/core/advanced/Dehaze.cpp
     src/core/Pipeline.h
     src/core/Pipeline.cpp
 )
@@ -81,6 +87,7 @@ qt_add_qml_module(DSImageProcessor
         qml/components/CompareView.qml
         qml/panels/CropPanel.qml
         qml/panels/CropOverlay.qml
+        qml/panels/ToneColorPanel.qml
         qml/panels/DetailPanel.qml
         qml/panels/WatermarkPanel.qml
         qml/panels/TextWatermarkOverlay.qml

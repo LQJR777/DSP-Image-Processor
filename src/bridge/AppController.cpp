@@ -151,6 +151,189 @@ void AppController::setContrast(double v)
     if (qFuzzyCompare(m_params.contrast + 1.0, v + 1.0)) return;
     m_params.contrast = v;
     emit contrastChanged();
+    emit toneChanged();
+    requestPreview();
+}
+
+void AppController::setExposure(double v)
+{
+    const double clamped = std::clamp(v, -100.0, 100.0);
+    if (std::fabs(m_params.exposure - clamped) < 1e-6) return;
+    m_params.exposure = clamped;
+    emit toneChanged();
+    requestPreview();
+}
+
+void AppController::setHistogramEqualize(bool enabled)
+{
+    if (m_params.histogramEqualize == enabled) return;
+    m_params.histogramEqualize = enabled;
+    emit toneChanged();
+    requestPreview();
+}
+
+// ============================================================================
+// 色彩调节参数与交互接口
+// ============================================================================
+
+void AppController::setSaturation(double v)
+{
+    const double clamped = std::clamp(v, -100.0, 100.0);
+    if (std::fabs(m_params.color.saturation - clamped) < 1e-6) return;
+    m_params.color.saturation = clamped;
+    emit colorChanged();
+    requestPreview();
+}
+
+void AppController::setTemperature(double v)
+{
+    const double clamped = std::clamp(v, -100.0, 100.0);
+    if (std::fabs(m_params.color.temperature - clamped) < 1e-6) return;
+    m_params.color.temperature = clamped;
+    emit colorChanged();
+    requestPreview();
+}
+
+void AppController::setTint(double v)
+{
+    const double clamped = std::clamp(v, -100.0, 100.0);
+    if (std::fabs(m_params.color.tint - clamped) < 1e-6) return;
+    m_params.color.tint = clamped;
+    emit colorChanged();
+    requestPreview();
+}
+
+void AppController::setColorRangeIndex(int index)
+{
+    const int clamped = std::clamp(index, 0, 7);
+    if (m_colorRangeIndex == clamped) return;
+    m_colorRangeIndex = clamped;
+    emit colorChanged();
+}
+
+void AppController::setRangeHueShift(double v)
+{
+    const double clamped = std::clamp(v, -30.0, 30.0);
+    auto &range = m_params.color.hsl[static_cast<std::size_t>(m_colorRangeIndex)];
+    if (std::fabs(range.hueShift - clamped) < 1e-6) return;
+    range.hueShift = clamped;
+    emit colorChanged();
+    requestPreview();
+}
+
+void AppController::setRangeSaturation(double v)
+{
+    const double clamped = std::clamp(v, -100.0, 100.0);
+    auto &range = m_params.color.hsl[static_cast<std::size_t>(m_colorRangeIndex)];
+    if (std::fabs(range.saturation - clamped) < 1e-6) return;
+    range.saturation = clamped;
+    emit colorChanged();
+    requestPreview();
+}
+
+void AppController::setRangeLuminance(double v)
+{
+    const double clamped = std::clamp(v, -100.0, 100.0);
+    auto &range = m_params.color.hsl[static_cast<std::size_t>(m_colorRangeIndex)];
+    if (std::fabs(range.luminance - clamped) < 1e-6) return;
+    range.luminance = clamped;
+    emit colorChanged();
+    requestPreview();
+}
+
+// ============================================================================
+// 曲线调整参数与交互接口
+// ============================================================================
+
+void AppController::setCurveChannel(int channel)
+{
+    const int clamped = std::clamp(channel, 0, 3);
+    if (m_curveChannel == clamped) return;
+    m_curveChannel = clamped;
+    emit curvesChanged();
+}
+
+void AppController::setCurveMethod(int method)
+{
+    const int clamped = std::clamp(method, 0, 1);
+    const auto m = static_cast<tone::CurveMethod>(clamped);
+    if (m_params.curves.method == m) return;
+    m_params.curves.method = m;
+    emit curvesChanged();
+    requestPreview();
+}
+
+void AppController::setCurvesEnabled(bool enabled)
+{
+    if (m_params.curves.enabled == enabled) return;
+    m_params.curves.enabled = enabled;
+    emit curvesChanged();
+    requestPreview();
+}
+
+std::vector<tone::CurvePoint> &AppController::curveVector(int channel)
+{
+    switch (channel) {
+    case 1: return m_params.curves.red;
+    case 2: return m_params.curves.green;
+    case 3: return m_params.curves.blue;
+    default: return m_params.curves.rgb;
+    }
+}
+
+const std::vector<tone::CurvePoint> &AppController::curveVector(int channel) const
+{
+    switch (channel) {
+    case 1: return m_params.curves.red;
+    case 2: return m_params.curves.green;
+    case 3: return m_params.curves.blue;
+    default: return m_params.curves.rgb;
+    }
+}
+
+QVariantList AppController::curvePoints(int channel) const
+{
+    QVariantList list;
+    const auto &vec = curveVector(channel);
+    list.reserve(static_cast<int>(vec.size()));
+    for (const auto &p : vec) {
+        QVariantMap m;
+        m.insert(QStringLiteral("x"), p.x);
+        m.insert(QStringLiteral("y"), p.y);
+        list.append(m);
+    }
+    return list;
+}
+
+void AppController::setCurvePoints(int channel, const QVariantList &points)
+{
+    auto &vec = curveVector(channel);
+    vec.clear();
+    vec.reserve(static_cast<std::size_t>(points.size()));
+    for (const QVariant &item : points) {
+        const QVariantMap m = item.toMap();
+        bool okX = false;
+        bool okY = false;
+        const double x = m.value(QStringLiteral("x")).toDouble(&okX);
+        const double y = m.value(QStringLiteral("y")).toDouble(&okY);
+        if (okX && okY) {
+            vec.push_back(tone::CurvePoint{std::clamp(x, 0.0, 1.0), std::clamp(y, 0.0, 1.0)});
+        }
+    }
+    emit curvesChanged();
+    requestPreview();
+}
+
+// ============================================================================
+// 图像去雾参数与交互接口
+// ============================================================================
+
+void AppController::setDehazeStrength(double v)
+{
+    const double clamped = std::clamp(v, 0.0, 100.0);
+    if (std::fabs(m_params.dehaze - clamped) < 1e-6) return;
+    m_params.dehaze = clamped;
+    emit dehazeChanged();
     requestPreview();
 }
 
@@ -431,6 +614,82 @@ void AppController::resetDetail()
     m_params.detail = filter::DetailParams{};
     emit detailChanged();
     requestPreview();
+}
+
+void AppController::resetTone()
+{
+    m_params.brightness = 0.0;
+    m_params.exposure = 0.0;
+    m_params.contrast = 0.0;
+    m_params.histogramEqualize = false;
+    emit brightnessChanged();
+    emit contrastChanged();
+    emit toneChanged();
+    requestPreview();
+}
+
+void AppController::resetColor()
+{
+    m_params.color = coloradjust::ColorParams{};
+    m_colorRangeIndex = 0;
+    emit colorChanged();
+    requestPreview();
+}
+
+void AppController::resetCurves()
+{
+    m_params.curves = tone::CurvesParams{};
+    emit curvesChanged();
+    requestPreview();
+}
+
+void AppController::resetDehaze()
+{
+    m_params.dehaze = 0.0;
+    emit dehazeChanged();
+    requestPreview();
+}
+
+// ============================================================================
+// 直方图统计接口
+// ============================================================================
+
+QVariantList AppController::histogramToList(const std::uint32_t bins[256]) const
+{
+    QVariantList list;
+    list.reserve(256);
+    for (int i = 0; i < 256; ++i) {
+        list.append(static_cast<qulonglong>(bins[i]));
+    }
+    return list;
+}
+
+QVariantList AppController::histogramR() const
+{
+    return histogramToList(m_histogram.r);
+}
+
+QVariantList AppController::histogramG() const
+{
+    return histogramToList(m_histogram.g);
+}
+
+QVariantList AppController::histogramB() const
+{
+    return histogramToList(m_histogram.b);
+}
+
+QVariantList AppController::histogramLuma() const
+{
+    return histogramToList(m_histogram.luma);
+}
+
+void AppController::refreshHistogram()
+{
+    if (!m_previewSource || m_previewSource->empty()) return;
+    m_histogram = tone::computeHistogram(*m_previewSource);
+    ++m_histogramRevision;
+    emit histogramChanged();
 }
 
 // ============================================================================
@@ -1308,7 +1567,20 @@ bool AppController::loadImage(const QString &fileUrl)
     ++m_sourceGeneration;
     m_renderPending = false;
 
+    // 缓存原图预览（供前后对比视图使用）
+    if (m_provider) {
+        m_provider->setOriginal(ImageProvider::toQImage(*m_previewSource));
+    }
+    ++m_originalVersion;
+
     m_params.geometry = geometry::GeometryParams{};
+    m_params.brightness = 0.0;
+    m_params.exposure = 0.0;
+    m_params.contrast = 0.0;
+    m_params.histogramEqualize = false;
+    m_params.curves = tone::CurvesParams{};
+    m_params.color = coloradjust::ColorParams{};
+    m_params.dehaze = 0.0;
     m_params.detail = filter::DetailParams{};
     m_params.beauty = beauty::BeautyParams{};
     m_params.beauty.skinSmooth = 45.0;
@@ -1327,6 +1599,8 @@ bool AppController::loadImage(const QString &fileUrl)
     m_wmIconName.clear();
     m_wmSourceType = 0;
     m_cropEditMode = false;
+    m_curveChannel = 0;
+    m_colorRangeIndex = 0;
     ++m_faceDetectSerial;
     m_faceDetecting = false;
     m_facesCacheDirty = true;
@@ -1336,6 +1610,10 @@ bool AppController::loadImage(const QString &fileUrl)
     emit cropChanged();
     emit cropEditModeChanged();
     emit detailChanged();
+    emit toneChanged();
+    emit colorChanged();
+    emit curvesChanged();
+    emit dehazeChanged();
     emit beautyChanged();
     emit faceListChanged();
     emit facesChanged();
@@ -1346,6 +1624,8 @@ bool AppController::loadImage(const QString &fileUrl)
     m_imageWidth = fullBuf.width();
     m_imageHeight = fullBuf.height();
     emit imageSizeChanged();
+    emit originalChanged();
+    refreshHistogram();
     requestPreview();
     return true;
 }

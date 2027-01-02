@@ -4,6 +4,7 @@ import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import "panels"
+import "components"
 
 ApplicationWindow {
     id: root
@@ -20,6 +21,7 @@ ApplicationWindow {
 
     // 当前选中的功能工具索引：0=裁剪构图, 1=调色, 2=曲线, 3=细节, 4=去雾, 5=美颜, 6=文字水印
     property int activeTool: 0
+    property bool compareMode: false
     property real canvasZoom: 1.0
     property real panX: 0.0
     property real panY: 0.0
@@ -214,7 +216,7 @@ ApplicationWindow {
 
             Image {
                 id: preview
-                visible: appController.hasImage
+                visible: appController.hasImage && !root.compareMode
                 x: canvasArea.displayX
                 y: canvasArea.displayY
                 width: canvasArea.displayW
@@ -223,6 +225,18 @@ ApplicationWindow {
                 smooth: root.canvasZoom < 2.0
                 source: appController.previewUrl
                 cache: false
+            }
+
+            // 前后对比视图
+            CompareView {
+                visible: appController.hasImage && root.compareMode &&
+                         appController.hasOriginal && preview.implicitWidth > 0
+                x: canvasArea.displayX
+                y: canvasArea.displayY
+                width: canvasArea.displayW
+                height: canvasArea.displayH
+                beforeSource: appController.originalPreviewUrl
+                afterSource: appController.previewUrl
             }
 
             // 交互式裁剪框叠加层（坐标与预览图实时对齐）
@@ -295,6 +309,13 @@ ApplicationWindow {
                         implicitHeight: 28
                         onClicked: root.resetViewTransform()
                     }
+                    Button {
+                        text: root.compareMode ? qsTr("退出对比") : qsTr("对比原图")
+                        flat: true
+                        implicitHeight: 28
+                        enabled: appController.hasImage && appController.hasOriginal
+                        onClicked: root.compareMode = !root.compareMode
+                    }
                 }
             }
 
@@ -365,23 +386,9 @@ ApplicationWindow {
                         Layout.fillWidth: true
                     }
 
-                    // 1: 光影调色（保留成员 A 接入位）
-                    Column {
+                    // 1: 光影与色彩调节
+                    ToneColorPanel {
                         Layout.fillWidth: true
-                        spacing: 12
-                        Label { text: qsTr("光影"); color: "#e0e0e0"; font.bold: true }
-                        Slider {
-                            width: parent.width
-                            from: -100; to: 100
-                            value: appController.brightness
-                            onMoved: appController.brightness = value
-                        }
-                        Slider {
-                            width: parent.width
-                            from: -100; to: 100
-                            value: appController.contrast
-                            onMoved: appController.contrast = value
-                        }
                     }
 
                     // 2: 曲线

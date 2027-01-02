@@ -5,11 +5,13 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include "core/Pipeline.h"
 
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -20,6 +22,8 @@ class ImageProvider;
 class AppController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QUrl previewUrl READ previewUrl NOTIFY previewUrlChanged)
+    Q_PROPERTY(QUrl originalPreviewUrl READ originalPreviewUrl NOTIFY originalChanged)
+    Q_PROPERTY(bool hasOriginal READ hasOriginal NOTIFY originalChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(int previewVersion READ previewVersion NOTIFY previewVersionChanged)
     Q_PROPERTY(bool hasImage READ hasImage NOTIFY imageSizeChanged)
@@ -31,6 +35,32 @@ class AppController : public QObject {
     // 光影参数
     Q_PROPERTY(double brightness READ brightness WRITE setBrightness NOTIFY brightnessChanged)
     Q_PROPERTY(double contrast READ contrast WRITE setContrast NOTIFY contrastChanged)
+    Q_PROPERTY(double exposure READ exposure WRITE setExposure NOTIFY toneChanged)
+    Q_PROPERTY(bool histogramEqualize READ histogramEqualize WRITE setHistogramEqualize NOTIFY toneChanged)
+    Q_PROPERTY(bool toneActive READ toneActive NOTIFY toneChanged)
+
+    // 色彩调节参数
+    Q_PROPERTY(double saturation READ saturation WRITE setSaturation NOTIFY colorChanged)
+    Q_PROPERTY(double temperature READ temperature WRITE setTemperature NOTIFY colorChanged)
+    Q_PROPERTY(double tint READ tint WRITE setTint NOTIFY colorChanged)
+    Q_PROPERTY(bool colorActive READ colorActive NOTIFY colorChanged)
+    Q_PROPERTY(int colorRangeIndex READ colorRangeIndex WRITE setColorRangeIndex NOTIFY colorChanged)
+    Q_PROPERTY(double rangeHueShift READ rangeHueShift WRITE setRangeHueShift NOTIFY colorChanged)
+    Q_PROPERTY(double rangeSaturation READ rangeSaturation WRITE setRangeSaturation NOTIFY colorChanged)
+    Q_PROPERTY(double rangeLuminance READ rangeLuminance WRITE setRangeLuminance NOTIFY colorChanged)
+
+    // 曲线调整参数
+    Q_PROPERTY(int curveChannel READ curveChannel WRITE setCurveChannel NOTIFY curvesChanged)
+    Q_PROPERTY(int curveMethod READ curveMethod WRITE setCurveMethod NOTIFY curvesChanged)
+    Q_PROPERTY(bool curvesEnabled READ curvesEnabled WRITE setCurvesEnabled NOTIFY curvesChanged)
+    Q_PROPERTY(bool curvesActive READ curvesActive NOTIFY curvesChanged)
+
+    // 图像去雾参数
+    Q_PROPERTY(double dehazeStrength READ dehazeStrength WRITE setDehazeStrength NOTIFY dehazeChanged)
+    Q_PROPERTY(bool dehazeActive READ dehazeActive NOTIFY dehazeChanged)
+
+    // 直方图数据版本号（QML 面板据此重新读取直方图数组）
+    Q_PROPERTY(int histogramRevision READ histogramRevision NOTIFY histogramChanged)
 
     // 构图与几何变换参数
     Q_PROPERTY(int quarterTurns READ quarterTurns NOTIFY geometryChanged)
@@ -119,6 +149,11 @@ public:
     void setImageProvider(ImageProvider *provider) noexcept { m_provider = provider; }
 
     QUrl previewUrl() const noexcept { return m_previewUrl; }
+    QUrl originalPreviewUrl() const noexcept
+    {
+        return QUrl(QStringLiteral("image://processor/original?v=%1").arg(m_originalVersion));
+    }
+    bool hasOriginal() const noexcept { return !m_pipeline.source().empty(); }
     bool busy() const noexcept { return m_busy; }
     int previewVersion() const noexcept { return m_previewVersion; }
     bool hasImage() const noexcept { return !m_pipeline.source().empty(); }
@@ -131,6 +166,55 @@ public:
     double contrast() const noexcept { return m_params.contrast; }
     void setBrightness(double v);
     void setContrast(double v);
+
+    double exposure() const noexcept { return m_params.exposure; }
+    bool histogramEqualize() const noexcept { return m_params.histogramEqualize; }
+    bool toneActive() const noexcept
+    {
+        return std::fabs(m_params.brightness) > 1e-6 || std::fabs(m_params.exposure) > 1e-6 ||
+               std::fabs(m_params.contrast) > 1e-6 || m_params.histogramEqualize;
+    }
+    void setExposure(double v);
+    void setHistogramEqualize(bool enabled);
+
+    double saturation() const noexcept { return m_params.color.saturation; }
+    double temperature() const noexcept { return m_params.color.temperature; }
+    double tint() const noexcept { return m_params.color.tint; }
+    bool colorActive() const noexcept { return !m_params.color.isIdentity(); }
+    int colorRangeIndex() const noexcept { return m_colorRangeIndex; }
+    double rangeHueShift() const noexcept
+    {
+        return m_params.color.hsl[static_cast<std::size_t>(m_colorRangeIndex)].hueShift;
+    }
+    double rangeSaturation() const noexcept
+    {
+        return m_params.color.hsl[static_cast<std::size_t>(m_colorRangeIndex)].saturation;
+    }
+    double rangeLuminance() const noexcept
+    {
+        return m_params.color.hsl[static_cast<std::size_t>(m_colorRangeIndex)].luminance;
+    }
+    void setSaturation(double v);
+    void setTemperature(double v);
+    void setTint(double v);
+    void setColorRangeIndex(int index);
+    void setRangeHueShift(double v);
+    void setRangeSaturation(double v);
+    void setRangeLuminance(double v);
+
+    int curveChannel() const noexcept { return m_curveChannel; }
+    int curveMethod() const noexcept { return static_cast<int>(m_params.curves.method); }
+    bool curvesEnabled() const noexcept { return m_params.curves.enabled; }
+    bool curvesActive() const noexcept { return !m_params.curves.isIdentity(); }
+    void setCurveChannel(int channel);
+    void setCurveMethod(int method);
+    void setCurvesEnabled(bool enabled);
+
+    double dehazeStrength() const noexcept { return m_params.dehaze; }
+    bool dehazeActive() const noexcept { return m_params.dehaze > 1e-6; }
+    void setDehazeStrength(double v);
+
+    int histogramRevision() const noexcept { return m_histogramRevision; }
 
     int quarterTurns() const noexcept { return m_params.geometry.quarterTurns; }
     bool flipHorizontal() const noexcept { return m_params.geometry.flipHorizontal; }
@@ -280,6 +364,21 @@ public:
     // 空间域细节处理交互接口
     Q_INVOKABLE void resetDetail();
 
+    // 光影 / 色彩 / 曲线 / 去雾交互接口
+    Q_INVOKABLE void resetTone();
+    Q_INVOKABLE void resetColor();
+    Q_INVOKABLE void resetCurves();
+    Q_INVOKABLE void resetDehaze();
+    Q_INVOKABLE QVariantList curvePoints(int channel) const;
+    Q_INVOKABLE void setCurvePoints(int channel, const QVariantList &points);
+
+    // 直方图数据接口（供 QML 面板绘制）
+    Q_INVOKABLE QVariantList histogramR() const;
+    Q_INVOKABLE QVariantList histogramG() const;
+    Q_INVOKABLE QVariantList histogramB() const;
+    Q_INVOKABLE QVariantList histogramLuma() const;
+    Q_INVOKABLE void refreshHistogram();
+
     // 文字工具与可见水印交互接口
     Q_INVOKABLE void addTextLayer();
     Q_INVOKABLE void removeTextLayer(int index);
@@ -306,6 +405,7 @@ public:
 
 signals:
     void previewUrlChanged();
+    void originalChanged();
     void busyChanged();
     void previewVersionChanged();
     void imageSizeChanged();
@@ -315,6 +415,11 @@ signals:
     void cropChanged();
     void cropEditModeChanged();
     void detailChanged();
+    void toneChanged();
+    void colorChanged();
+    void curvesChanged();
+    void dehazeChanged();
+    void histogramChanged();
     void textLayerListChanged();
     void selectedTextChanged();
     void textOverlayChanged();
@@ -373,13 +478,21 @@ private:
     void notifyTextOverlayUpdated();
     void markFacesDirty();
     void updateFaceStatusText();
+    std::vector<tone::CurvePoint> &curveVector(int channel);
+    const std::vector<tone::CurvePoint> &curveVector(int channel) const;
+    QVariantList histogramToList(const std::uint32_t bins[256]) const;
 
     dsp::Pipeline m_pipeline;                           // 全分辨率管线（用于无损导出）
     std::shared_ptr<const ImageBuffer> m_previewSource; // 降采样预览缓冲（用于 60fps 实时交互）
     dsp::AdjustParams m_params;
+    int m_curveChannel = 0;        // 当前编辑的曲线通道 0=RGB 1=R 2=G 3=B
+    int m_colorRangeIndex = 0;     // 当前选中的 HSL 色相区间 0..7
+    tone::Histogram m_histogram;   // 缓存的预览直方图
+    int m_histogramRevision = 0;   // 直方图版本号，QML 据此重绘
     ImageProvider *m_provider = nullptr; // 由 QQmlApplicationEngine 管理生命周期
     QUrl m_previewUrl;
     int m_previewVersion = 0;
+    int m_originalVersion = 0;
     int m_imageWidth = 0;
     int m_imageHeight = 0;
     bool m_busy = false;

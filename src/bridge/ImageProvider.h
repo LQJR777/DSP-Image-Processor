@@ -19,10 +19,12 @@ public:
 
     void setImage(const ImageBuffer &buffer);
     void setQImage(QImage image);
+    void setOriginal(QImage image);
     QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 
 private:
     QImage m_image;
+    QImage m_original;
     mutable std::mutex m_mutex;
 };
 

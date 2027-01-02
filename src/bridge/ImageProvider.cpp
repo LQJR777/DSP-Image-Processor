@@ -31,11 +31,16 @@ void ImageProvider::setQImage(QImage image)
     m_image = std::move(image);
 }
 
+void ImageProvider::setOriginal(QImage image)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_original = std::move(image);
+}
+
 QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
 {
-    Q_UNUSED(id);
     std::lock_guard<std::mutex> lock(m_mutex);
-    QImage img = m_image;
+    QImage img = (id == QLatin1String("original")) ? m_original : m_image;
     if (img.isNull()) return {};
     if (size) *size = img.size();
     if (requestedSize.isValid() && requestedSize != img.size())
