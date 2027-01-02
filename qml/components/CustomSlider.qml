@@ -1,14 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 
-// 通用滑块控件：标签 + 数值显示 + 滑块；value 直接别名到内部 Slider，
-// 便于父组件以「value 绑定 + onValueChanged 写回」的方式双向同步。
+// 通用滑块控件：标签 + 可编辑数值输入（支持 1 位小数）+ 滑块
 Column {
     id: root
     property string label: ""
     property real from: -100
     property real to: 100
-    property real stepSize: 1
+    property real stepSize: 0.1
+    property int decimals: 1
     property string suffix: ""
     property alias value: slider.value
     signal moved(real v)
@@ -17,20 +17,65 @@ Column {
     Row {
         width: parent.width
         spacing: 4
+
         Label {
-            width: parent.width - valueLabel.implicitWidth - 4
+            width: parent.width - valueField.width
+                   - (root.suffix.length > 0 ? suffixLabel.width + parent.spacing : 0)
+                   - parent.spacing
+            height: valueField.height
+            verticalAlignment: Text.AlignVCenter
             text: root.label
             color: "#c8c8c8"
             font.pixelSize: 12
             elide: Text.ElideRight
         }
-        Label {
-            id: valueLabel
-            text: Math.round(slider.value) + root.suffix
+
+        // 数值输入框：可直接键入具体数值（保留 1 位小数）
+        TextField {
+            id: valueField
+            width: 58
+            implicitHeight: 24
+            font.pixelSize: 12
             color: "#4da6ff"
+            horizontalAlignment: Text.AlignRight
+            selectByMouse: true
+            text: Number(slider.value).toFixed(root.decimals)
+            validator: DoubleValidator {
+                bottom: root.from
+                top: root.to
+                decimals: root.decimals
+                notation: DoubleValidator.StandardNotation
+            }
+            onEditingFinished: {
+                var v = parseFloat(text)
+                if (!isNaN(v)) {
+                    v = Math.max(root.from, Math.min(root.to, v))
+                    var factor = Math.pow(10, root.decimals)
+                    slider.value = Math.round(v * factor) / factor
+                    root.moved(slider.value)
+                }
+                text = Number(slider.value).toFixed(root.decimals)
+            }
+            Connections {
+                target: slider
+                function onValueChanged() {
+                    if (!valueField.activeFocus)
+                        valueField.text = Number(slider.value).toFixed(root.decimals)
+                }
+            }
+        }
+
+        Label {
+            id: suffixLabel
+            visible: root.suffix.length > 0
+            height: valueField.height
+            verticalAlignment: Text.AlignVCenter
+            text: root.suffix
+            color: "#9e9e9e"
             font.pixelSize: 12
         }
     }
+
     Slider {
         id: slider
         width: parent.width

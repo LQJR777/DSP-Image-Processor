@@ -7,6 +7,7 @@
 #include <QFutureWatcher>
 #include <QImage>
 #include <QQuickImageProvider>
+#include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
@@ -68,6 +69,12 @@ AppController::AppController(QObject *parent)
     m_params.beauty.rosy = 15.0;
     m_params.beauty.useSkinMask = true;
     m_params.beauty.autoDetectIfEmpty = false;
+
+    // 撤销 / 重做：连续参数变化（拖动滑块）延迟合并为一次历史记录
+    m_historyTimer = new QTimer(this);
+    m_historyTimer->setSingleShot(true);
+    m_historyTimer->setInterval(300);
+    connect(m_historyTimer, &QTimer::timeout, this, &AppController::commitHistoryNow);
 }
 
 void AppController::initAvailableFonts()
@@ -322,6 +329,103 @@ void AppController::setCurvePoints(int channel, const QVariantList &points)
     }
     emit curvesChanged();
     requestPreview();
+}
+
+// 当前通道 256 级曲线查找表：供曲线面板平滑绘制实际生效的曲线
+QVariantList AppController::curveLUT(int channel) const
+{
+    const auto &vec = curveVector(channel);
+    const std::vector<std::uint8_t> lut = tone::buildCurveLUT(vec, m_params.curves.method);
+    QVariantList list;
+    list.reserve(256);
+    for (const std::uint8_t v : lut) {
+        list.append(static_cast<int>(v));
+    }
+    return list;
+}
+
+// ============================================================================
+// 撤销 / 重做
+// ============================================================================
+
+bool AppController::canUndo() const noexcept
+{
+    return m_history.canUndo() || m_historyPending;
+}
+
+bool AppController::canRedo() const noexcept
+{
+    return m_history.canRedo() && !m_historyPending;
+}
+
+void AppController::scheduleHistoryCommit()
+{
+    if (!m_historyTimer) return;
+    m_historyTimer->start();
+    if (!m_historyPending) {
+        m_historyPending = true;
+        emit historyChanged();
+    }
+}
+
+void AppController::commitHistoryNow()
+{
+    if (m_historyTimer) m_historyTimer->stop();
+    if (!m_historyPending) return;
+    m_history.push(m_params);
+    m_historyPending = false;
+    emit historyChanged();
+}
+
+void AppController::restoreParamsFromHistory(const AdjustParams &params)
+{
+    m_params = params;
+
+    // 用恢复后的参数刷新所有界面绑定
+    m_cropEditMode = false;
+    updateReportedImageSize();
+    emit geometryChanged();
+    emit cropChanged();
+    emit cropEditModeChanged();
+    emit brightnessChanged();
+    emit contrastChanged();
+    emit toneChanged();
+    emit colorChanged();
+    emit curvesChanged();
+    emit dehazeChanged();
+    emit detailChanged();
+    emit beautyChanged();
+    emit faceListChanged();
+    emit facesChanged();
+    emit watermarkChanged();
+    emit textLayerListChanged();
+    emit selectedTextChanged();
+    notifyTextOverlayUpdated();
+
+    // 恢复参数不应再次记入历史
+    requestPreview();
+    if (m_historyTimer) m_historyTimer->stop();
+    m_historyPending = false;
+}
+
+void AppController::undo()
+{
+    commitHistoryNow();
+    if (!m_history.canUndo()) return;
+    AdjustParams out;
+    if (!m_history.undo(out)) return;
+    restoreParamsFromHistory(out);
+    emit historyChanged();
+}
+
+void AppController::redo()
+{
+    commitHistoryNow();
+    if (!m_history.canRedo()) return;
+    AdjustParams out;
+    if (!m_history.redo(out)) return;
+    restoreParamsFromHistory(out);
+    emit historyChanged();
 }
 
 // ============================================================================
@@ -1606,6 +1710,14 @@ bool AppController::loadImage(const QString &fileUrl)
     m_facesCacheDirty = true;
     updateFaceStatusText();
     ++m_faceBoxesRevision;
+
+    // 重置撤销 / 重做历史，并以当前初始参数作为基线
+    if (m_historyTimer) m_historyTimer->stop();
+    m_history = HistoryStack{};
+    m_historyPending = false;
+    m_history.push(m_params);
+    emit historyChanged();
+
     emit geometryChanged();
     emit cropChanged();
     emit cropEditModeChanged();
@@ -1627,6 +1739,9 @@ bool AppController::loadImage(const QString &fileUrl)
     emit originalChanged();
     refreshHistogram();
     requestPreview();
+    // 载入图像后的首次渲染不计入历史
+    if (m_historyTimer) m_historyTimer->stop();
+    m_historyPending = false;
     return true;
 }
 
@@ -1707,6 +1822,9 @@ bool AppController::saveImage(const QString &fileUrl)
 void AppController::requestPreview()
 {
     if (!m_previewSource || m_previewSource->empty()) return;
+
+    // 参数变化后延迟提交历史（拖动滑块期间会持续重置计时器，实现合并）
+    scheduleHistoryCommit();
 
     // 单飞合并策略：若后台正在渲染一帧，仅标记有待更新帧，不重复拷贝缓冲或堆积线程任务
     if (m_renderInFlight) {

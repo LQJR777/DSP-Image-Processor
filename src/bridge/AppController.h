@@ -15,6 +15,8 @@
 #include <memory>
 #include <vector>
 
+class QTimer;
+
 namespace dsp {
 
 class ImageProvider;
@@ -61,6 +63,10 @@ class AppController : public QObject {
 
     // 直方图数据版本号（QML 面板据此重新读取直方图数组）
     Q_PROPERTY(int histogramRevision READ histogramRevision NOTIFY histogramChanged)
+
+    // 撤销 / 重做状态
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
 
     // 构图与几何变换参数
     Q_PROPERTY(int quarterTurns READ quarterTurns NOTIFY geometryChanged)
@@ -217,6 +223,9 @@ public:
 
     int histogramRevision() const noexcept { return m_histogramRevision; }
 
+    bool canUndo() const noexcept;
+    bool canRedo() const noexcept;
+
     int quarterTurns() const noexcept { return m_params.geometry.quarterTurns; }
     bool flipHorizontal() const noexcept { return m_params.geometry.flipHorizontal; }
     bool flipVertical() const noexcept { return m_params.geometry.flipVertical; }
@@ -372,6 +381,12 @@ public:
     Q_INVOKABLE void resetDehaze();
     Q_INVOKABLE QVariantList curvePoints(int channel) const;
     Q_INVOKABLE void setCurvePoints(int channel, const QVariantList &points);
+    // 当前通道的 256 级曲线查找表（供曲线面板平滑绘制）
+    Q_INVOKABLE QVariantList curveLUT(int channel) const;
+
+    // 撤销 / 重做
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
 
     // 直方图数据接口（供 QML 面板绘制）
     Q_INVOKABLE QVariantList histogramR() const;
@@ -421,6 +436,7 @@ signals:
     void curvesChanged();
     void dehazeChanged();
     void histogramChanged();
+    void historyChanged();
     void textLayerListChanged();
     void selectedTextChanged();
     void textOverlayChanged();
@@ -483,6 +499,11 @@ private:
     const std::vector<tone::CurvePoint> &curveVector(int channel) const;
     QVariantList histogramToList(const std::uint32_t bins[256]) const;
 
+    // 撤销 / 重做：参数变化后延迟合并提交，避免拖动滑块产生海量历史
+    void scheduleHistoryCommit();
+    void commitHistoryNow();
+    void restoreParamsFromHistory(const AdjustParams &params);
+
     dsp::Pipeline m_pipeline;                           // 全分辨率管线（用于无损导出）
     std::shared_ptr<const ImageBuffer> m_previewSource; // 降采样预览缓冲（用于 60fps 实时交互）
     dsp::AdjustParams m_params;
@@ -490,6 +511,9 @@ private:
     int m_colorRangeIndex = 0;     // 当前选中的 HSL 色相区间 0..7
     tone::Histogram m_histogram;   // 缓存的预览直方图
     int m_histogramRevision = 0;   // 直方图版本号，QML 据此重绘
+    HistoryStack m_history;        // 参数快照历史栈（撤销 / 重做）
+    bool m_historyPending = false; // 是否有尚未提交的参数变化
+    QTimer *m_historyTimer = nullptr; // 合并连续变化的单次定时器
     ImageProvider *m_provider = nullptr; // 由 QQmlApplicationEngine 管理生命周期
     QUrl m_previewUrl;
     int m_previewVersion = 0;

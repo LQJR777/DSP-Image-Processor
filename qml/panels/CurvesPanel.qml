@@ -14,11 +14,13 @@ ColumnLayout {
         { name: "B", value: 3 }
     ]
     property var points: []
+    property var lut: []
 
     function loadPoints() {
         var pts = appController.curvePoints(appController.curveChannel)
         if (pts.length < 2) pts = [{ x: 0, y: 0 }, { x: 1, y: 1 }]
         root.points = pts
+        root.lut = appController.curveLUT(appController.curveChannel)
         curveCanvas.requestPaint()
     }
     function pushPoints() {
@@ -139,15 +141,24 @@ ColumnLayout {
             ctx.strokeStyle = "#3a3a3a"
             ctx.beginPath(); ctx.moveTo(0, height); ctx.lineTo(width, 0); ctx.stroke()
 
-            // 曲线
+            // 曲线：优先使用 C++ 实际生效的 256 级 LUT 平滑绘制
             ctx.strokeStyle = "#4da6ff"
             ctx.lineWidth = 2
             ctx.beginPath()
-            for (var j = 0; j < root.points.length; ++j) {
-                var px = root.points[j].x * width
-                var py = (1 - root.points[j].y) * height
-                if (j === 0) ctx.moveTo(px, py)
-                else ctx.lineTo(px, py)
+            if (root.lut && root.lut.length === 256) {
+                for (var m = 0; m < 256; ++m) {
+                    var lx = (m / 255) * width
+                    var ly = (1 - root.lut[m] / 255) * height
+                    if (m === 0) ctx.moveTo(lx, ly)
+                    else ctx.lineTo(lx, ly)
+                }
+            } else {
+                for (var j = 0; j < root.points.length; ++j) {
+                    var px = root.points[j].x * width
+                    var py = (1 - root.points[j].y) * height
+                    if (j === 0) ctx.moveTo(px, py)
+                    else ctx.lineTo(px, py)
+                }
             }
             ctx.stroke()
 

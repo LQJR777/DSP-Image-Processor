@@ -95,8 +95,8 @@ ApplicationWindow {
             Item { Layout.fillWidth: true }
             Button { text: qsTr("打开"); onClicked: openDialog.open() }
             Button { text: qsTr("导出"); enabled: appController.hasImage; onClicked: saveDialog.open() }
-            Button { text: qsTr("撤销") }
-            Button { text: qsTr("重做") }
+            Button { text: qsTr("撤销"); enabled: appController.canUndo; onClicked: appController.undo() }
+            Button { text: qsTr("重做"); enabled: appController.canRedo; onClicked: appController.redo() }
         }
     }
 
