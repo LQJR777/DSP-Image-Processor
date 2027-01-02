@@ -374,7 +374,8 @@ ApplicationWindow {
                 contentWidth: availableWidth
 
                 StackLayout {
-                    width: rightScroll.availableWidth
+                    // 预留右侧滚动条宽度，避免最右侧数值输入框被滚动条遮挡裁切
+                    width: rightScroll.availableWidth - 14
                     currentIndex: root.activeTool
 
                     // 0: 构图与几何变换
