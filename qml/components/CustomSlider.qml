@@ -51,8 +51,8 @@ Column {
                 if (!isNaN(v)) {
                     v = Math.max(root.from, Math.min(root.to, v))
                     var factor = Math.pow(10, root.decimals)
-                    slider.value = Math.round(v * factor) / factor
-                    root.moved(slider.value)
+                    // 通过 moved 写回控制器，由控制器驱动 value 绑定同步，避免直接赋值破坏绑定
+                    root.moved(Math.round(v * factor) / factor)
                 }
                 text = Number(slider.value).toFixed(root.decimals)
             }
